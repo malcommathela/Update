@@ -23,7 +23,7 @@ Concurrent harness sessions must never silently lose records, and real inventory
 - `_read_json`: corruption preserved as `*.corrupt-*` and raised, never overwritten.
 - `backup`: copies canonical files plus a SHA-256 manifest outside the live workspace.
 
-Citations: `update/store.py:57` Store class, `update/store.py:219` upsert_inventory area, `update/store.py:270` add_releases area
+Citations: `update/store.py:58` Store class, `update/store.py:211` upsert_inventory, `update/store.py:262` add_releases
 
 ## Connected to
 

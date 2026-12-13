@@ -21,7 +21,7 @@ Evaluation picks a candidate from stored authoritative releases and classifies r
 - Verification via package-manager listing; optional configured test command; partial outcomes never advance inventory.
 - Every path appends Maintenance History events (`started`, `succeeded`, `failed`, `partial`, `denied`, `planned`).
 
-Citations: `update/evaluate.py` evaluate_component/evaluate_all, `update/execute.py:25` build_apply_command, `update/execute.py:104` Executor class, `update/execute.py` apply method
+Citations: `update/evaluate.py:59` evaluate_component, `update/evaluate.py:168` evaluate_all, `update/execute.py:26` build_apply_command, `update/execute.py:109` Executor class, `update/execute.py:136` apply method
 
 ## Connected to
 

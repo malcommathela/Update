@@ -20,9 +20,13 @@ def finding_id(finding: dict[str, Any]) -> str:
     return "find-" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
 
-def persist_findings(state: dict[str, Any], findings: list[dict[str, Any]], *, observed_at: str | None = None) -> dict[str, int]:
+def persist_findings(
+    state: dict[str, Any], findings: list[dict[str, Any]], *, observed_at: str | None = None
+) -> dict[str, int]:
     stamp = observed_at or rec.now_iso()
-    existing: dict[str, dict[str, Any]] = {str(item.get("finding_id")): item for item in state.get("findings", []) if isinstance(item, dict)}
+    existing: dict[str, dict[str, Any]] = {
+        str(item.get("finding_id")): item for item in state.get("findings", []) if isinstance(item, dict)
+    }
     added = 0
     updated = 0
     for finding in findings:
@@ -42,16 +46,29 @@ def persist_findings(state: dict[str, Any], findings: list[dict[str, Any]], *, o
             stored["last_seen"] = stamp
             existing[key] = stored
             added += 1
-    state["findings"] = sorted(existing.values(), key=lambda item: (str(item.get("component_id", "")), str(item.get("candidate_version") or "")))
+    state["findings"] = sorted(
+        existing.values(),
+        key=lambda item: (str(item.get("component_id", "")), str(item.get("candidate_version") or "")),
+    )
     return {"added": added, "updated": updated, "total": len(existing)}
 
 
-def acknowledge_findings(state: dict[str, Any], *, component_id: str | None = None, finding_key: str | None = None, all_unacknowledged: bool = False) -> int:
+def acknowledge_findings(
+    state: dict[str, Any],
+    *,
+    component_id: str | None = None,
+    finding_key: str | None = None,
+    all_unacknowledged: bool = False,
+) -> int:
     count = 0
     for item in state.get("findings", []):
         if item.get("acknowledged"):
             continue
-        if all_unacknowledged or (component_id and item.get("component_id") == component_id) or (finding_key and item.get("finding_id") == finding_key):
+        if (
+            all_unacknowledged
+            or (component_id and item.get("component_id") == component_id)
+            or (finding_key and item.get("finding_id") == finding_key)
+        ):
             item["acknowledged"] = True
             item["acknowledged_at"] = rec.now_iso()
             count += 1
@@ -61,7 +78,9 @@ def acknowledge_findings(state: dict[str, Any], *, component_id: str | None = No
 def pending_findings(state: dict[str, Any], *, actionable_only: bool = True) -> list[dict[str, Any]]:
     findings = [item for item in state.get("findings", []) if isinstance(item, dict) and not item.get("acknowledged")]
     if actionable_only:
-        findings = [item for item in findings if item.get("status") in ("recommended", "blocked") or item.get("advisories")]
+        findings = [
+            item for item in findings if item.get("status") in ("recommended", "blocked") or item.get("advisories")
+        ]
     return findings
 
 
@@ -74,9 +93,13 @@ def notify_lines(state: dict[str, Any]) -> list[str]:
                 f"Update: {name} {_f(finding.get('current_version'))} -> {_f(finding.get('candidate_version'))} ({finding.get('risk', 'unknown')}) is available; run `update plan`."
             )
         elif finding.get("status") == "blocked":
-            lines.append(f"Update: {name} has a blocked recommendation ({'; '.join(finding.get('blocked_reasons', []))}).")
+            lines.append(
+                f"Update: {name} has a blocked recommendation ({'; '.join(finding.get('blocked_reasons', []))})."
+            )
         if finding.get("advisories"):
-            lines.append(f"Update: {name} has authoritative advisories: {', '.join(str(item) for item in finding['advisories'])}.")
+            lines.append(
+                f"Update: {name} has authoritative advisories: {', '.join(str(item) for item in finding['advisories'])}."
+            )
     return lines
 
 
@@ -94,7 +117,11 @@ def build_report(store: Store) -> dict[str, Any]:
     by_status: dict[str, list[dict[str, Any]]] = {}
     for finding in findings:
         by_status.setdefault(str(finding.get("status", "unknown")), []).append(finding)
-    outdated = [item for item in inventory.values() if item.get("id") in {str(f.get("component_id")) for f in by_status.get("recommended", [])}]
+    outdated = [
+        item
+        for item in inventory.values()
+        if item.get("id") in {str(f.get("component_id")) for f in by_status.get("recommended", [])}
+    ]
     advisories = [finding for finding in findings if finding.get("advisories")]
     latest_outcomes: dict[str, str] = {}
     for event in maintenance:
@@ -131,11 +158,15 @@ def render_report(report: dict[str, Any], fmt: str = "text") -> str:
         lines.append("")
         lines.append("## Discovered inventory")
         for item in report.get("inventory", []):
-            lines.append(f"- {item.get('name')} ({item.get('ecosystem')}) version={item.get('observed_version')} confidence={item.get('confidence')}")
+            lines.append(
+                f"- {item.get('name')} ({item.get('ecosystem')}) version={item.get('observed_version')} confidence={item.get('confidence')}"
+            )
         lines.append("")
         lines.append("## Recommended updates")
         for finding in report.get("recommended", []):
-            lines.append(f"- {finding.get('name')}: {finding.get('current_version')} -> {finding.get('candidate_version')} ({finding.get('risk')})")
+            lines.append(
+                f"- {finding.get('name')}: {finding.get('current_version')} -> {finding.get('candidate_version')} ({finding.get('risk')})"
+            )
         if not report.get("recommended"):
             lines.append("- none")
         lines.append("")
@@ -153,19 +184,27 @@ def render_report(report: dict[str, Any], fmt: str = "text") -> str:
         lines.append("")
         lines.append("## Maintenance history (latest)")
         for event in report.get("maintenance_tail", [])[-10:]:
-            lines.append(f"- {event.get('occurred_at')} {event.get('component_id')} {event.get('action')}={event.get('outcome')}")
+            lines.append(
+                f"- {event.get('occurred_at')} {event.get('component_id')} {event.get('action')}={event.get('outcome')}"
+            )
         if not report.get("maintenance_tail"):
             lines.append("- none")
         lines.append("")
         return "\n".join(lines)
     lines.append(f"Update report ({report.get('generated_at')})")
-    lines.append(f"Inventory: {report.get('inventory_count')} components; stored releases: {report.get('release_count')}")
+    lines.append(
+        f"Inventory: {report.get('inventory_count')} components; stored releases: {report.get('release_count')}"
+    )
     lines.append("Discovered:")
     for item in report.get("inventory", []):
-        lines.append(f"  {item.get('name')} ({item.get('ecosystem')}) {_f(item.get('observed_version'))} [{item.get('confidence')}]")
+        lines.append(
+            f"  {item.get('name')} ({item.get('ecosystem')}) {_f(item.get('observed_version'))} [{item.get('confidence')}]"
+        )
     lines.append("Recommended:")
     for finding in report.get("recommended", []):
-        lines.append(f"  {finding.get('name')}: {_f(finding.get('current_version'))} -> {_f(finding.get('candidate_version'))} ({finding.get('risk')})")
+        lines.append(
+            f"  {finding.get('name')}: {_f(finding.get('current_version'))} -> {_f(finding.get('candidate_version'))} ({finding.get('risk')})"
+        )
     if not report.get("recommended"):
         lines.append("  none")
     lines.append("Blocked:")
@@ -182,7 +221,9 @@ def render_report(report: dict[str, Any], fmt: str = "text") -> str:
     lines.append(f"  {len(report.get('verified', []))} succeeded in maintenance history")
     lines.append("Maintenance (latest):")
     for event in report.get("maintenance_tail", [])[-10:]:
-        lines.append(f"  {event.get('occurred_at')} {event.get('component_id')} {event.get('action')}={event.get('outcome')}")
+        lines.append(
+            f"  {event.get('occurred_at')} {event.get('component_id')} {event.get('action')}={event.get('outcome')}"
+        )
     if not report.get("maintenance_tail"):
         lines.append("  none")
     return "\n".join(lines) + "\n"

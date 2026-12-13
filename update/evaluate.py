@@ -15,7 +15,9 @@ def _bare(version: str) -> str:
     return text[1:] if text[:1] in ("v", "V") and len(text) > 1 and text[1].isdigit() else text
 
 
-def eligible_candidate(releases: list[dict[str, Any]], current: str | None, *, allow_prerelease: bool = False) -> dict[str, Any] | None:
+def eligible_candidate(
+    releases: list[dict[str, Any]], current: str | None, *, allow_prerelease: bool = False
+) -> dict[str, Any] | None:
     if not current:
         return None
     current_bare = _bare(current)
@@ -28,7 +30,9 @@ def eligible_candidate(releases: list[dict[str, Any]], current: str | None, *, a
         if compare_versions(version, current_bare) <= 0:
             continue
         release_channel = str(release.get("channel") or channel_of(version))
-        is_pre = bool(release.get("is_prerelease")) or release_channel == "prerelease" or channel_of(version) == "prerelease"
+        is_pre = (
+            bool(release.get("is_prerelease")) or release_channel == "prerelease" or channel_of(version) == "prerelease"
+        )
         if is_pre and not allow_prerelease and current_channel != "prerelease":
             continue
         candidates.append(release)
@@ -110,7 +114,9 @@ def evaluate_component(
         if release.get("yanked") and compare_versions(_bare(_release_version(release)), current) > 0
     ]
     if yanked_newer:
-        finding["uncertainty"].append(f"newer yanked releases exist and were excluded: {', '.join(sorted(yanked_newer)[:5])}")
+        finding["uncertainty"].append(
+            f"newer yanked releases exist and were excluded: {', '.join(sorted(yanked_newer)[:5])}"
+        )
     if candidate_release is None:
         if stable and compare_versions(_bare(_release_version(stable)), current) == 0:
             finding["status"] = "up-to-date"
@@ -119,7 +125,9 @@ def evaluate_component(
         elif stable and compare_versions(_bare(_release_version(stable)), current) < 0:
             finding["status"] = "up-to-date"
             finding["risk"] = "none"
-            finding["uncertainty"].append("observed version is ahead of the latest stable release; no downgrade is proposed")
+            finding["uncertainty"].append(
+                "observed version is ahead of the latest stable release; no downgrade is proposed"
+            )
         else:
             finding["status"] = "up-to-date"
             finding["risk"] = "none"

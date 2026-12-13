@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from update import records as rec
 from update.notify import notify_lines
@@ -48,7 +49,9 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
         "approval_gates": "core CLI approval flags",
         "scheduling": "SessionStart hook",
         "install_scope": "project .codex/hooks.json (merged additively)",
-        "limitations": ["Project-local hooks load only in trusted projects; binary was not present on the implementation machine."],
+        "limitations": [
+            "Project-local hooks load only in trusted projects; binary was not present on the implementation machine."
+        ],
         "status": "experimental",
         "tested_version": "not installed locally",
         "docs": "https://learn.chatgpt.com/docs/config-file/config-advanced",
@@ -146,8 +149,30 @@ def opencode_plugin_js(*, python_cmd: str = "python") -> str:
 def claude_settings(*, python_cmd: str = "python") -> dict[str, Any]:
     return {
         "hooks": {
-            "SessionStart": [{"matcher": "", "hooks": [{"type": "command", "command": _command("claude", "session-start", python_cmd=python_cmd), "timeout": 120}]}],
-            "PostToolUse": [{"matcher": "", "hooks": [{"type": "command", "command": _command("claude", "observe", python_cmd=python_cmd), "timeout": 120}]}],
+            "SessionStart": [
+                {
+                    "matcher": "",
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": _command("claude", "session-start", python_cmd=python_cmd),
+                            "timeout": 120,
+                        }
+                    ],
+                }
+            ],
+            "PostToolUse": [
+                {
+                    "matcher": "",
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": _command("claude", "observe", python_cmd=python_cmd),
+                            "timeout": 120,
+                        }
+                    ],
+                }
+            ],
         }
     }
 
@@ -155,8 +180,28 @@ def claude_settings(*, python_cmd: str = "python") -> dict[str, Any]:
 def codex_hooks(*, python_cmd: str = "python") -> dict[str, Any]:
     return {
         "hooks": {
-            "SessionStart": [{"hooks": [{"type": "command", "command": _command("codex", "session-start", python_cmd=python_cmd), "timeout": 120}]}],
-            "PostToolUse": [{"hooks": [{"type": "command", "command": _command("codex", "observe", python_cmd=python_cmd), "timeout": 120}]}],
+            "SessionStart": [
+                {
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": _command("codex", "session-start", python_cmd=python_cmd),
+                            "timeout": 120,
+                        }
+                    ]
+                }
+            ],
+            "PostToolUse": [
+                {
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": _command("codex", "observe", python_cmd=python_cmd),
+                            "timeout": 120,
+                        }
+                    ]
+                }
+            ],
         }
     }
 
@@ -212,7 +257,7 @@ def cursor_hooks(*, python_cmd: str = "python") -> dict[str, Any]:
         "hooks": {
             "sessionStart": [{"command": _command("cursor", "session-start", fmt="cursor", python_cmd=python_cmd)}],
             "postToolUse": [{"command": _command("cursor", "observe", fmt="cursor", python_cmd=python_cmd)}],
-        }
+        },
     }
 
 
@@ -277,7 +322,9 @@ def _strip_our_hooks(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
-def install_adapter(harness: str, project_dir: Path, *, dry_run: bool = False, python_cmd: str = "python") -> dict[str, Any]:
+def install_adapter(
+    harness: str, project_dir: Path, *, dry_run: bool = False, python_cmd: str = "python"
+) -> dict[str, Any]:
     if harness not in HARNESSES:
         raise ValueError(f"unknown harness: {harness}")
     files = adapter_files(harness, python_cmd=python_cmd)
@@ -305,14 +352,23 @@ def install_adapter(harness: str, project_dir: Path, *, dry_run: bool = False, p
                 action = "merge"
         planned.append({"path": relative, "action": action, "content": content})
     if dry_run:
-        return {"harness": harness, "dry_run": True, "files": [{"path": item["path"], "action": item["action"]} for item in planned]}
+        return {
+            "harness": harness,
+            "dry_run": True,
+            "files": [{"path": item["path"], "action": item["action"]} for item in planned],
+        }
     written: list[str] = []
     for item in planned:
         target = project_dir / str(item["path"])
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(str(item["content"]), encoding="utf-8", newline="\n")
         written.append(str(item["path"]))
-    return {"harness": harness, "dry_run": False, "files": written, "actions": [{"path": item["path"], "action": item["action"]} for item in planned]}
+    return {
+        "harness": harness,
+        "dry_run": False,
+        "files": written,
+        "actions": [{"path": item["path"], "action": item["action"]} for item in planned],
+    }
 
 
 def uninstall_adapter(harness: str, project_dir: Path, *, dry_run: bool = False) -> dict[str, Any]:
@@ -343,11 +399,7 @@ def uninstall_adapter(harness: str, project_dir: Path, *, dry_run: bool = False)
                 actions.append({"path": relative, "action": "kept-unrelated"})
                 continue
             cleaned = _strip_our_hooks(dict(data))
-            if cleaned.get("hooks"):
-                actions.append({"path": relative, "action": "strip-update-hooks"})
-                if not dry_run:
-                    target.write_text(json.dumps(cleaned, indent=2) + "\n", encoding="utf-8", newline="\n")
-            elif cleaned:
+            if cleaned.get("hooks") or cleaned:
                 actions.append({"path": relative, "action": "strip-update-hooks"})
                 if not dry_run:
                     target.write_text(json.dumps(cleaned, indent=2) + "\n", encoding="utf-8", newline="\n")
@@ -405,7 +457,9 @@ def format_harness_output(harness: str, fmt: str, lines: list[str]) -> str:
     return text
 
 
-def session_start_lines(state: dict[str, Any], *, check_summary: dict[str, Any] | None = None, lock_held: bool = False) -> list[str]:
+def session_start_lines(
+    state: dict[str, Any], *, check_summary: dict[str, Any] | None = None, lock_held: bool = False
+) -> list[str]:
     if lock_held:
         return ["Update: another session is running maintenance checks; this session skipped duplicate work."]
     lines: list[str] = []

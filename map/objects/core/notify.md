@@ -21,7 +21,7 @@ Findings must survive the session that produced them without nagging forever: de
 - `pending_findings` / `notify_lines`: actionable lines for session injection.
 - `build_report` / `render_report`: discovered, recommended, blocked, advisories, approved/attempted/verified and maintenance tail sections.
 
-Citations: `update/notify.py:11` finding_id, `update/notify.py:23` persist_findings, `update/notify.py:68` notify_lines, `update/notify.py:87` build_report, `update/notify.py:123` render_report
+Citations: `update/notify.py:11` finding_id, `update/notify.py:23` persist_findings, `update/notify.py:87` notify_lines, `update/notify.py:110` build_report, `update/notify.py:150` render_report
 
 ## Connected to
 

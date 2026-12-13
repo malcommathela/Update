@@ -19,9 +19,9 @@ Separating fetch, evaluate and persist lets failures stay visible per component 
 
 ## Steps
 
-1. Optionally upsert discovered records and dependency nodes: `update/cli.py:90`.
+1. Optionally upsert discovered records and dependency nodes: `update/cli.py:104`.
 2. Fetch releases per tracked component; a failed component records a failure and keeps prior history: `update/releases.py` fetch_component_releases.
-3. Evaluate and persist findings, then append the check event: `update/cli.py:90` run_check_pipeline body.
+3. Evaluate and persist findings, then append the check event: `update/cli.py:104` run_check_pipeline body.
 
 ## If you change this
 

@@ -12,7 +12,11 @@ from update.store import Store
 
 def npm_transport(url: str, headers: dict, data: bytes | None) -> tuple[int, dict, bytes]:
     if url.startswith("https://registry.npmjs.org"):
-        payload = {"versions": {"1.2.3": {}, "1.2.4": {}}, "time": {"1.2.3": "2026-01-01", "1.2.4": "2026-02-01"}, "dist-tags": {"latest": "1.2.4"}}
+        payload = {
+            "versions": {"1.2.3": {}, "1.2.4": {}},
+            "time": {"1.2.3": "2026-01-01", "1.2.4": "2026-02-01"},
+            "dist-tags": {"latest": "1.2.4"},
+        }
         return 200, {}, json.dumps(payload).encode("utf-8")
     if url.startswith("https://api.osv.dev"):
         return 200, {}, b"{}"
@@ -25,7 +29,13 @@ class EndToEndTests(unittest.TestCase):
             root = Path(temp)
             store = Store(root / "ws")
             store.ensure_init()
-            discovered = rec.make_inventory(ecosystem="npm", name="demo", observed_version="1.2.3", confidence="verified", evidence={"method": "npm-list"})
+            discovered = rec.make_inventory(
+                ecosystem="npm",
+                name="demo",
+                observed_version="1.2.3",
+                confidence="verified",
+                evidence={"method": "npm-list"},
+            )
             store.upsert_inventory([discovered])
             summary = run_check_pipeline(store, transport=npm_transport)
             self.assertEqual(summary["releases_added"], 2)
@@ -86,11 +96,26 @@ class EndToEndTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             store = Store(Path(temp) / "ws")
             store.ensure_init()
-            finding = {"component_id": "npm:demo", "name": "demo", "status": "recommended", "current_version": "1.0.0", "candidate_version": "1.1.0", "risk": "minor", "advisories": []}
+            finding = {
+                "component_id": "npm:demo",
+                "name": "demo",
+                "status": "recommended",
+                "current_version": "1.0.0",
+                "candidate_version": "1.1.0",
+                "risk": "minor",
+                "advisories": [],
+            }
             stale_snapshot = store.load_state()
             with store.locked_state() as state:
                 persist_findings(state, [finding])
-            _save_window_outcome(store, stale_snapshot | {"windows": {"2026-01-01|09:00": {"status": "completed", "run_id": "r"}}, "last_check": {"run_id": "r"}})
+            _save_window_outcome(
+                store,
+                stale_snapshot
+                | {
+                    "windows": {"2026-01-01|09:00": {"status": "completed", "run_id": "r"}},
+                    "last_check": {"run_id": "r"},
+                },
+            )
             self.assertEqual(len(pending_findings(store.load_state())), 1)
             self.assertEqual(store.load_state()["windows"]["2026-01-01|09:00"]["run_id"], "r")
 
@@ -99,12 +124,45 @@ class EndToEndTests(unittest.TestCase):
             workspace = str(Path(temp) / "ws")
             self.assertEqual(main(["--workspace", workspace, "init"]), 0)
             self.assertEqual(
-                main(["--workspace", workspace, "register", "--ecosystem", "npm", "--name", "demo", "--version", "1.0.0", "--source-kind", "npm-registry", "--source-id", "demo"]),
+                main(
+                    [
+                        "--workspace",
+                        workspace,
+                        "register",
+                        "--ecosystem",
+                        "npm",
+                        "--name",
+                        "demo",
+                        "--version",
+                        "1.0.0",
+                        "--source-kind",
+                        "npm-registry",
+                        "--source-id",
+                        "demo",
+                    ]
+                ),
                 0,
             )
             self.assertEqual(main(["--workspace", workspace, "report"]), 0)
-            self.assertEqual(main(["--workspace", workspace, "session-start", "--harness", "gemini", "--format", "gemini"]), 0)
-            self.assertEqual(main(["--workspace", workspace, "observe", "--harness", "claude", "--tool", "Bash", "--payload", "{}"]), 0)
+            self.assertEqual(
+                main(
+                    [
+                        "--workspace",
+                        workspace,
+                        "session-start",
+                        "--harness",
+                        "gemini",
+                        "--format",
+                        "gemini",
+                        "--offline",
+                    ]
+                ),
+                0,
+            )
+            self.assertEqual(
+                main(["--workspace", workspace, "observe", "--harness", "claude", "--tool", "Bash", "--payload", "{}"]),
+                0,
+            )
 
 
 if __name__ == "__main__":

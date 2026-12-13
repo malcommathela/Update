@@ -5,7 +5,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from update import records as rec
 from update.versions import channel_of
@@ -63,7 +64,10 @@ def fetch_json(
     last_error: ReleaseSourceError | None = None
     for attempt in range(retries + 1):
         status, response_headers, body = transport(url, headers, None)
-        if status == 429 or (status == 403 and (response_headers.get("x-ratelimit-remaining") == "0" or "retry-after" in response_headers)):
+        if status == 429 or (
+            status == 403
+            and (response_headers.get("x-ratelimit-remaining") == "0" or "retry-after" in response_headers)
+        ):
             retry_after_raw = response_headers.get("retry-after")
             retry_after = int(retry_after_raw) if retry_after_raw and str(retry_after_raw).isdigit() else None
             raise RateLimitedError(f"rate limited by {url} (status {status})", retry_after)
@@ -194,13 +198,24 @@ def github_releases(
                 channel=channel_of(version),
                 is_prerelease=channel_of(version) == "prerelease",
                 published_at=None,
-                evidence={"method": "github-tags-api", "commit": (item.get("commit") or {}).get("sha"), "normalized_version": version},
+                evidence={
+                    "method": "github-tags-api",
+                    "commit": (item.get("commit") or {}).get("sha"),
+                    "normalized_version": version,
+                },
             )
         )
     return tag_records
 
 
-def npm_package(package: str, component_id: str, *, transport: Transport = urllib_transport, offline: bool = False, sleep: Callable[[float], None] = time.sleep) -> list[dict[str, Any]]:
+def npm_package(
+    package: str,
+    component_id: str,
+    *,
+    transport: Transport = urllib_transport,
+    offline: bool = False,
+    sleep: Callable[[float], None] = time.sleep,
+) -> list[dict[str, Any]]:
     quoted = urllib.parse.quote(package, safe="@")
     data = fetch_json(f"https://registry.npmjs.org/{quoted}", transport=transport, offline=offline, sleep=sleep)
     if not isinstance(data, dict):
@@ -220,7 +235,10 @@ def npm_package(package: str, component_id: str, *, transport: Transport = urlli
                     source_kind="npm-registry",
                     source_id=package,
                     version_original=str(version),
-                    channel="prerelease" if channel == "prerelease" or ("next" in tags_for_version or "beta" in tags_for_version or "alpha" in tags_for_version) else "stable",
+                    channel="prerelease"
+                    if channel == "prerelease"
+                    or ("next" in tags_for_version or "beta" in tags_for_version or "alpha" in tags_for_version)
+                    else "stable",
                     is_prerelease=channel == "prerelease",
                     yanked=False,
                     published_at=str(times.get(version)) if isinstance(times, dict) and times.get(version) else None,
@@ -230,7 +248,14 @@ def npm_package(package: str, component_id: str, *, transport: Transport = urlli
     return records
 
 
-def pypi_package(package: str, component_id: str, *, transport: Transport = urllib_transport, offline: bool = False, sleep: Callable[[float], None] = time.sleep) -> list[dict[str, Any]]:
+def pypi_package(
+    package: str,
+    component_id: str,
+    *,
+    transport: Transport = urllib_transport,
+    offline: bool = False,
+    sleep: Callable[[float], None] = time.sleep,
+) -> list[dict[str, Any]]:
     quoted = urllib.parse.quote(rec.normalize_package_name("pypi", package), safe="")
     data = fetch_json(f"https://pypi.org/pypi/{quoted}/json", transport=transport, offline=offline, sleep=sleep)
     if not isinstance(data, dict):
@@ -241,7 +266,9 @@ def pypi_package(package: str, component_id: str, *, transport: Transport = urll
         for version, files in releases.items():
             file_list = files if isinstance(files, list) else []
             yanked = any(isinstance(entry, dict) and entry.get("yanked") for entry in file_list)
-            uploaded = [str(entry["upload_time"]) for entry in file_list if isinstance(entry, dict) and entry.get("upload_time")]
+            uploaded = [
+                str(entry["upload_time"]) for entry in file_list if isinstance(entry, dict) and entry.get("upload_time")
+            ]
             records.append(
                 rec.make_release(
                     component_id=component_id,
@@ -258,7 +285,14 @@ def pypi_package(package: str, component_id: str, *, transport: Transport = urll
     return records
 
 
-def crates_package(package: str, component_id: str, *, transport: Transport = urllib_transport, offline: bool = False, sleep: Callable[[float], None] = time.sleep) -> list[dict[str, Any]]:
+def crates_package(
+    package: str,
+    component_id: str,
+    *,
+    transport: Transport = urllib_transport,
+    offline: bool = False,
+    sleep: Callable[[float], None] = time.sleep,
+) -> list[dict[str, Any]]:
     quoted = urllib.parse.quote(package, safe="")
     data = fetch_json(f"https://crates.io/api/v1/crates/{quoted}", transport=transport, offline=offline, sleep=sleep)
     if not isinstance(data, dict):
@@ -296,7 +330,9 @@ def escape_go_module(module: str) -> str:
     return "".join(escaped)
 
 
-def go_module(module: str, component_id: str, *, transport: Transport = urllib_transport, offline: bool = False) -> list[dict[str, Any]]:
+def go_module(
+    module: str, component_id: str, *, transport: Transport = urllib_transport, offline: bool = False
+) -> list[dict[str, Any]]:
     escaped = escape_go_module(module)
     text = fetch_text(f"https://proxy.golang.org/{escaped}/@v/list", transport=transport, offline=offline)
     records: list[dict[str, Any]] = []
@@ -323,7 +359,9 @@ def go_module(module: str, component_id: str, *, transport: Transport = urllib_t
 OSV_ECOSYSTEMS = {"npm": "npm", "pypi": "PyPI", "pip": "PyPI", "crates": "crates.io", "cargo": "crates.io", "go": "Go"}
 
 
-def osv_advisories(ecosystem: str, package: str, version: str, *, transport: Transport = urllib_transport, offline: bool = False) -> tuple[list[str], str | None]:
+def osv_advisories(
+    ecosystem: str, package: str, version: str, *, transport: Transport = urllib_transport, offline: bool = False
+) -> tuple[list[str], str | None]:
     osv_ecosystem = OSV_ECOSYSTEMS.get(ecosystem.lower())
     if not osv_ecosystem:
         return [], "no OSV ecosystem mapping"
@@ -378,4 +416,6 @@ def fetch_component_releases(
         return crates_package(name, component_id, transport=transport, offline=offline, sleep=sleep)
     if ecosystem == "go":
         return go_module(name, component_id, transport=transport, offline=offline)
-    raise UnsupportedSourceError(f"no authoritative release source known for ecosystem={ecosystem} name={name}; register an explicit source")
+    raise UnsupportedSourceError(
+        f"no authoritative release source known for ecosystem={ecosystem} name={name}; register an explicit source"
+    )

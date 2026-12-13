@@ -21,7 +21,7 @@ Provenance beats guesses: each record carries its method and confidence, and uns
 - `discover_repositories`: finds `.git` roots, records remote (credential-stripped), commit, branch, dirty flag.
 - `register_component`: explicit registration path at `inferred` confidence.
 
-Citations: `update/discovery.py:32` run_argv, `update/discovery.py:234` discover_installed, `update/discovery.py:354` discover_repositories
+Citations: `update/discovery.py:43` run_argv, `update/discovery.py:271` discover_installed, `update/discovery.py:408` discover_repositories
 
 ## Connected to
 

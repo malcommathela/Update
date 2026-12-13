@@ -6,8 +6,9 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from update import records as rec
 
@@ -56,7 +57,9 @@ def run_argv(argv: list[str], cwd: Path | None = None, timeout: float = 30.0, ch
         raise DiscoveryCommandError(list(argv), f"command failed to run: {argv[0]}: {exc}") from exc
     if check and completed.returncode != 0:
         detail = (completed.stderr or completed.stdout or "").strip()[-500:]
-        raise DiscoveryCommandError(list(argv), f"command exited {completed.returncode}: {argv[0]}: {detail}", completed.returncode)
+        raise DiscoveryCommandError(
+            list(argv), f"command exited {completed.returncode}: {argv[0]}: {detail}", completed.returncode
+        )
     return completed.stdout or ""
 
 
@@ -133,7 +136,14 @@ def parse_pip_list_json(text: str, ecosystem: str = "pip") -> list[dict[str, Any
     result: list[dict[str, Any]] = []
     for entry in items:
         if isinstance(entry, dict) and entry.get("name"):
-            result.append(_component(ecosystem, str(entry["name"]), str(entry.get("version")) if entry.get("version") else None, ecosystem))
+            result.append(
+                _component(
+                    ecosystem,
+                    str(entry["name"]),
+                    str(entry.get("version")) if entry.get("version") else None,
+                    ecosystem,
+                )
+            )
     return result
 
 
@@ -171,7 +181,15 @@ def parse_dpkg_list(text: str) -> list[dict[str, Any]]:
     for line in text.splitlines():
         parts = line.split()
         if len(parts) >= 2:
-            items.append(_component("apt", parts[0], parts[1], "dpkg-query", extra_evidence={"architecture": parts[2] if len(parts) > 2 else None}))
+            items.append(
+                _component(
+                    "apt",
+                    parts[0],
+                    parts[1],
+                    "dpkg-query",
+                    extra_evidence={"architecture": parts[2] if len(parts) > 2 else None},
+                )
+            )
     return items
 
 
@@ -184,7 +202,9 @@ def parse_go_version_m(text: str, binary_name: str) -> dict[str, Any] | None:
                 module_path = parts[1]
                 version = parts[2]
                 if version.startswith("v"):
-                    return _component("go", module_path, version, "go-version-m", extra_evidence={"binary": binary_name})
+                    return _component(
+                        "go", module_path, version, "go-version-m", extra_evidence={"binary": binary_name}
+                    )
             return None
     return None
 
@@ -237,7 +257,14 @@ def parse_yarn_global_dir(root: Path) -> list[dict[str, Any]]:
         except (OSError, json.JSONDecodeError):
             continue
         if isinstance(data, dict) and data.get("name"):
-            items.append(_component("npm", str(data["name"]), str(data.get("version")) if data.get("version") else None, "yarn-global-dir"))
+            items.append(
+                _component(
+                    "npm",
+                    str(data["name"]),
+                    str(data.get("version")) if data.get("version") else None,
+                    "yarn-global-dir",
+                )
+            )
     return items
 
 
@@ -269,10 +296,13 @@ def discover_installed(
     else:
         unsupported.append("npm: executable not found")
     if which("pnpm"):
-        attempt("pnpm", lambda: parse_pnpm_list_json(runner(["pnpm", "list", "-g", "--depth=0", "--json"], check=False)))
+        attempt(
+            "pnpm", lambda: parse_pnpm_list_json(runner(["pnpm", "list", "-g", "--depth=0", "--json"], check=False))
+        )
     else:
         unsupported.append("pnpm: executable not found")
     if which("yarn"):
+
         def yarn_items() -> list[dict[str, Any]]:
             directory = runner(["yarn", "global", "dir"]).strip().splitlines()
             if not directory:
@@ -297,7 +327,9 @@ def discover_installed(
     else:
         unsupported.append("cargo: executable not found")
     if which("go"):
-        unsupported.append("go: global binaries are discovered per binary with go version -m when a bin directory is supplied")
+        unsupported.append(
+            "go: global binaries are discovered per binary with go version -m when a bin directory is supplied"
+        )
     if system.startswith("darwin") or system.startswith("linux"):
         if which("brew"):
             attempt("brew", lambda: parse_brew_list(runner(["brew", "list", "--versions"])))
@@ -305,18 +337,30 @@ def discover_installed(
             unsupported.append("brew: executable not found on this platform")
     if system.startswith("linux"):
         if which("dpkg-query"):
-            attempt("dpkg", lambda: parse_dpkg_list(runner(["dpkg-query", "-W", "-f=${Package}\t${Version}\t${Architecture}\n"])))
+            attempt(
+                "dpkg",
+                lambda: parse_dpkg_list(runner(["dpkg-query", "-W", "-f=${Package}\t${Version}\t${Architecture}\n"])),
+            )
         else:
             unsupported.append("dpkg: executable not found on this platform")
     if which("docker"):
-        attempt("docker", lambda: parse_docker_ps_jsonlines(runner(["docker", "ps", "--format", "{{json .}}"], check=False)))
+        attempt(
+            "docker", lambda: parse_docker_ps_jsonlines(runner(["docker", "ps", "--format", "{{json .}}"], check=False))
+        )
     if which("python"):
         try:
             version_text = runner(["python", "--version"]).strip()
             match = re.search(r"(\d+\.\d+\.\d+)", version_text)
             if match:
                 records.append(
-                    _component("python", "python", match.group(1), "python-version", kind="environment", extra_evidence={"raw": version_text})
+                    _component(
+                        "python",
+                        "python",
+                        match.group(1),
+                        "python-version",
+                        kind="environment",
+                        extra_evidence={"raw": version_text},
+                    )
                 )
         except DiscoveryCommandError as exc:
             failures.append({"source": "python-environment", "error": str(exc)[:300]})
@@ -392,7 +436,11 @@ def discover_repositories(
         except DiscoveryCommandError:
             dirty = None
         name = remote or repo.name
-        source = {"kind": "github", "id": rec.normalize_source_id("github", remote)} if remote and "github.com" in remote.lower() else None
+        source = (
+            {"kind": "github", "id": rec.normalize_source_id("github", remote)}
+            if remote and "github.com" in remote.lower()
+            else None
+        )
         if remote and not source:
             source = {"kind": "git-url", "id": rec.strip_url_credentials(remote)}
         records.append(
@@ -404,7 +452,12 @@ def discover_repositories(
                 kind="repository",
                 confidence="verified" if commit else "inferred",
                 source=source,
-                extra_evidence={"path_name": repo.name, "branch": branch, "dirty": dirty, "remote": rec.strip_url_credentials(remote) if remote else None},
+                extra_evidence={
+                    "path_name": repo.name,
+                    "branch": branch,
+                    "dirty": dirty,
+                    "remote": rec.strip_url_credentials(remote) if remote else None,
+                },
                 observed_at=observed_at,
             )
         )
@@ -425,4 +478,13 @@ def register_component(
     source = None
     if source_kind and source_id:
         source = {"kind": source_kind.lower(), "id": rec.normalize_source_id(source_kind, source_id)}
-    return _component(ecosystem, name, version, "explicit-registration", kind=kind, confidence=confidence, source=source, observed_at=observed_at)
+    return _component(
+        ecosystem,
+        name,
+        version,
+        "explicit-registration",
+        kind=kind,
+        confidence=confidence,
+        source=source,
+        observed_at=observed_at,
+    )

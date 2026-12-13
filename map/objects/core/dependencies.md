@@ -22,7 +22,7 @@ Declared ranges and resolved versions answer different questions; conflating the
 - Go: `go.mod` requires incl. indirect flags and replace directives.
 - Unsupported formats are listed in `unsupported` (today: `pnpm-lock.yaml` resolution).
 
-Citations: `update/deps.py:63` parse_package_json, `update/deps.py:264` parse_pyproject, `update/deps.py:353` parse_cargo_toml, `update/deps.py:395` parse_go_mod, `update/deps.py:492` analyze_project
+Citations: `update/deps.py:63` parse_package_json, `update/deps.py:284` parse_pyproject, `update/deps.py:443` parse_cargo_toml, `update/deps.py:504` parse_go_mod, `update/deps.py:633` analyze_project
 
 ## Connected to
 

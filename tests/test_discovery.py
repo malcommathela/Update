@@ -79,7 +79,9 @@ class DiscoveryParserTests(unittest.TestCase):
                 return "Python 3.13.0"
             return ""
 
-        result = discover_installed(runner=runner, which=lambda name: "x" if name in ("pip", "python") else None, platform="win32")
+        result = discover_installed(
+            runner=runner, which=lambda name: "x" if name in ("pip", "python") else None, platform="win32"
+        )
         names = {item["name"] for item in result["records"]}
         self.assertIn("demo", names)
         self.assertIn("python", names)

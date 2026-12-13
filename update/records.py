@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import secrets
 import unicodedata
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -26,10 +26,10 @@ _SECRET_KEY_RE = re.compile(r"(token|secret|password|passwd|api[_-]?key|authoriz
 
 
 def now_iso(now: datetime | None = None) -> str:
-    moment = now or datetime.now(timezone.utc)
+    moment = now or datetime.now(UTC)
     if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def slugify(text: str) -> str:
@@ -52,7 +52,9 @@ def strip_url_credentials(url: str) -> str:
     netloc = host
     if parts.port:
         netloc = f"{host}:{parts.port}"
-    return urlunsplit((parts.scheme.lower(), netloc, parts.path.rstrip("/") if parts.path != "/" else parts.path, "", ""))
+    return urlunsplit(
+        (parts.scheme.lower(), netloc, parts.path.rstrip("/") if parts.path != "/" else parts.path, "", "")
+    )
 
 
 def normalize_package_name(ecosystem: str, name: str) -> str:
@@ -89,7 +91,11 @@ def stable_component_id(ecosystem: str, name: str) -> str:
     if "://" in normalized:
         normalized = strip_url_credentials(normalized)
     if "://" in normalized or normalized.lower().startswith("git@"):
-        normalized = strip_url_credentials(normalized.replace("git@", "ssh://", 1)) if normalized.lower().startswith("git@") else normalized
+        normalized = (
+            strip_url_credentials(normalized.replace("git@", "ssh://", 1))
+            if normalized.lower().startswith("git@")
+            else normalized
+        )
         return f"{eco}:url:{slugify(normalized)}"
     return f"{eco}:{slugify(normalized)}"
 
@@ -123,7 +129,9 @@ def redact(value: Any) -> Any:
     if isinstance(value, list):
         return [redact(item) for item in value]
     if isinstance(value, str) and "://" in value:
-        return re.sub(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"']+", lambda match: strip_url_credentials(match.group(0)), value)
+        return re.sub(
+            r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"']+", lambda match: strip_url_credentials(match.group(0)), value
+        )
     return value
 
 
@@ -215,7 +223,9 @@ def make_inventory(
         "id": component_id or stable_component_id(ecosystem, name),
         "kind": kind,
         "ecosystem": ecosystem.lower(),
-        "name": strip_url_credentials(normalize_package_name(ecosystem, name)) if "://" in str(name) else normalize_package_name(ecosystem, name),
+        "name": strip_url_credentials(normalize_package_name(ecosystem, name))
+        if "://" in str(name)
+        else normalize_package_name(ecosystem, name),
         "observed_version": observed_version,
         "confidence": confidence,
         "tracking_state": tracking_state,

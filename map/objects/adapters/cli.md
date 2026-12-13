@@ -20,7 +20,7 @@ Every harness and every human runs the same commands, so behavior cannot drift b
 - `run_check_pipeline`: optional discovery upserts, optional project analyses, per-component release fetch with failure capture, OSV advisories, evaluate, persist findings, append check maintenance event.
 - Exit codes: 0 ok, 1 update failed/denied or deps errors, 2 usage/source/partial failures (session hooks never fail the harness session).
 
-Citations: `update/cli.py:90` run_check_pipeline, `update/cli.py:186` _session_start, `update/cli.py:537` build_parser, `update/cli.py:641` main
+Citations: `update/cli.py:104` run_check_pipeline, `update/cli.py:249` _session_start, `update/cli.py:643` build_parser, `update/cli.py:773` main
 
 ## Connected to
 

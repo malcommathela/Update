@@ -7,9 +7,10 @@ import shutil
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from update import records as rec
 
@@ -57,10 +58,8 @@ def _default_state() -> dict[str, Any]:
 class Store:
     def __init__(self, root: Path | str | None = None, repo_root: Path | None = None) -> None:
         self.root = Path(root).expanduser() if root is not None else default_workspace()
-        try:
+        with suppress(OSError):
             self.root = self.root.resolve()
-        except OSError:
-            pass
         self.repo_root = repo_root.resolve() if repo_root else None
         if self.repo_root is not None and os.environ.get("UPDATE_ALLOW_INREPO") != "1":
             try:
@@ -102,8 +101,7 @@ class Store:
     @contextmanager
     def locked(self, blocking: bool = True, timeout: float = 30.0) -> Iterator[None]:
         self.root.mkdir(parents=True, exist_ok=True)
-        handle = open(self.lock_path, "a+b")
-        try:
+        with open(self.lock_path, "a+b") as handle:
             deadline = time.monotonic() + timeout
             while True:
                 try:
@@ -119,16 +117,12 @@ class Store:
             try:
                 yield
             finally:
-                try:
+                with suppress(OSError):
                     if sys.platform == "win32":
                         handle.seek(0)
                         msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
                     else:
                         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-                except OSError:
-                    pass
-        finally:
-            handle.close()
 
     def _read_json(self, path: Path, default: Any) -> Any:
         if not path.exists():
@@ -165,10 +159,8 @@ class Store:
                 finally:
                     os.close(dir_fd)
         except BaseException:
-            try:
+            with suppress(OSError):
                 os.unlink(temp_name)
-            except OSError:
-                pass
             raise
 
     def load_inventory(self) -> dict[str, dict[str, Any]]:
@@ -332,7 +324,12 @@ class Store:
                 inventory = self.load_inventory()
                 releases = self.load_releases()
                 maintenance = self.load_maintenance()
-                inventory_lines = ["# Inventory catalog", "", "Generated from records/inventory.json. Do not edit by hand.", ""]
+                inventory_lines = [
+                    "# Inventory catalog",
+                    "",
+                    "Generated from records/inventory.json. Do not edit by hand.",
+                    "",
+                ]
                 for component_id in sorted(inventory):
                     item = inventory[component_id]
                     inventory_lines.append(
@@ -341,7 +338,12 @@ class Store:
                     )
                 inventory_lines.append("")
                 (self.catalogs_dir / "inventory.md").write_text("\n".join(inventory_lines), encoding="utf-8")
-                release_lines = ["# Release catalog", "", "Generated from records/releases.json. Do not edit by hand.", ""]
+                release_lines = [
+                    "# Release catalog",
+                    "",
+                    "Generated from records/releases.json. Do not edit by hand.",
+                    "",
+                ]
                 for key in sorted(releases):
                     item = releases[key]
                     release_lines.append(

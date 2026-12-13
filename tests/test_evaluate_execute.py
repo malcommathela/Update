@@ -4,7 +4,7 @@ from pathlib import Path
 
 from update import records as rec
 from update.discovery import DiscoveryCommandError
-from update.evaluate import evaluate_component, evaluate_all
+from update.evaluate import evaluate_all, evaluate_component
 from update.execute import Executor
 from update.store import Store
 
@@ -126,7 +126,9 @@ class ExecuteTests(unittest.TestCase):
             return ""
 
         executor = Executor(self.store, runner=runner, verifier=lambda c, t, p: t)
-        result = executor.apply("npm:demo", "1.2.4", approval={"explicit": True}, dry_run=False, test_command=["run-tests"])
+        result = executor.apply(
+            "npm:demo", "1.2.4", approval={"explicit": True}, dry_run=False, test_command=["run-tests"]
+        )
         self.assertEqual(result["status"], "partial")
         self.assertEqual(self.store.load_inventory()["npm:demo"]["observed_version"], "1.2.3")
         self.assertEqual(self.store.load_maintenance()[-1]["outcome"], "partial")

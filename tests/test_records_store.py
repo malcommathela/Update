@@ -44,7 +44,9 @@ class StoreTests(unittest.TestCase):
     def test_failed_maintenance_remains_visible_and_append_only(self) -> None:
         store = Store(self.root)
         store.ensure_init()
-        event = rec.make_maintenance(component_id="npm:demo", action="update", outcome="failed", old_version="1.0.0", target_version="2.0.0")
+        event = rec.make_maintenance(
+            component_id="npm:demo", action="update", outcome="failed", old_version="1.0.0", target_version="2.0.0"
+        )
         store.append_maintenance([event])
         events = store.load_maintenance()
         self.assertEqual(len(events), 1)

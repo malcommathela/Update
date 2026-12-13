@@ -1,16 +1,29 @@
 import json
-import unittest
-from datetime import datetime, timezone
-from pathlib import Path
 import tempfile
-
-from update.schedule import SessionLockHeld, due_windows, record_window_outcome, run_due_check, session_lock, validate_windows, window_start
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from update.schedule import (
+    SessionLockHeld,
+    due_windows,
+    record_window_outcome,
+    run_due_check,
+    session_lock,
+    validate_windows,
+    window_start,
+)
 
 
 class ScheduleTests(unittest.TestCase):
     def config(self) -> dict:
-        return {"windows": ["09:00", "13:00", "18:00"], "timezone": "America/New_York", "backoff_base_seconds": 300, "backoff_max_seconds": 3600}
+        return {
+            "windows": ["09:00", "13:00", "18:00"],
+            "timezone": "America/New_York",
+            "backoff_base_seconds": 300,
+            "backoff_max_seconds": 3600,
+        }
 
     def test_exactly_three_sorted_windows(self) -> None:
         self.assertEqual(validate_windows(["09:00", "13:00", "18:00"]), ["09:00", "13:00", "18:00"])
@@ -38,22 +51,29 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual((local.hour, local.minute), (3, 30))
 
     def test_retry_backoff_delays_redue(self) -> None:
-        now = datetime(2026, 6, 1, 10, 0, tzinfo=timezone.utc)
-        config = {"windows": ["09:00", "13:00", "18:00"], "timezone": "UTC", "backoff_base_seconds": 300, "backoff_max_seconds": 3600}
+        now = datetime(2026, 6, 1, 10, 0, tzinfo=UTC)
+        config = {
+            "windows": ["09:00", "13:00", "18:00"],
+            "timezone": "UTC",
+            "backoff_base_seconds": 300,
+            "backoff_max_seconds": 3600,
+        }
         state: dict = {"windows": {}}
         due = due_windows(now, config, state)
         record_window_outcome(state, due, success=False, run_id="r1", now=now, config=config, error="boom")
         self.assertEqual(due_windows(now, config, state), [])
-        later = datetime(2026, 6, 1, 10, 6, tzinfo=timezone.utc)
+        later = datetime(2026, 6, 1, 10, 6, tzinfo=UTC)
         self.assertNotEqual(due_windows(later, config, state), [])
 
     def test_concurrent_session_lock_blocks_second(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            with session_lock(root, "opencode", now=datetime(2026, 6, 1, tzinfo=timezone.utc)):
-                with self.assertRaises(SessionLockHeld):
-                    with session_lock(root, "claude", now=datetime(2026, 6, 1, tzinfo=timezone.utc)):
-                        pass
+            with (
+                session_lock(root, "opencode", now=datetime(2026, 6, 1, tzinfo=UTC)),
+                self.assertRaises(SessionLockHeld),
+                session_lock(root, "claude", now=datetime(2026, 6, 1, tzinfo=UTC)),
+            ):
+                pass
 
     def test_stale_lock_is_reclaimed(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -61,14 +81,19 @@ class ScheduleTests(unittest.TestCase):
             (root / "session.lock.json").write_text(
                 json.dumps({"pid": 999999, "harness": "old", "acquired_at": "2026-01-01T00:00:00Z"}), encoding="utf-8"
             )
-            with session_lock(root, "opencode", now=datetime(2026, 6, 2, tzinfo=timezone.utc)):
+            with session_lock(root, "opencode", now=datetime(2026, 6, 2, tzinfo=UTC)):
                 self.assertTrue((root / "session.lock.json").exists())
 
     def test_run_due_check_deduplicates(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             state: dict = {"windows": {}}
-            now = datetime(2026, 6, 1, 10, 0, tzinfo=timezone.utc)
-            config = {"windows": ["09:00", "13:00", "18:00"], "timezone": "UTC", "backoff_base_seconds": 300, "backoff_max_seconds": 3600}
+            now = datetime(2026, 6, 1, 10, 0, tzinfo=UTC)
+            config = {
+                "windows": ["09:00", "13:00", "18:00"],
+                "timezone": "UTC",
+                "backoff_base_seconds": 300,
+                "backoff_max_seconds": 3600,
+            }
             calls: list[int] = []
 
             def save(updated: dict) -> None:

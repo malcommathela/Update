@@ -95,7 +95,9 @@ def parse_package_json(path: Path) -> tuple[list[dict[str, Any]], list[Path], li
         for name, raw in overrides.items():
             if str(name).startswith("$"):
                 continue
-            _target, declared, _kind = _npm_range_info(str(raw)) if not isinstance(raw, dict) else (str(name), None, "registry")
+            _target, declared, _kind = (
+                _npm_range_info(str(raw)) if not isinstance(raw, dict) else (str(name), None, "registry")
+            )
             nodes.append(_node("npm", str(name), declared_range=declared, direct=False, scope="override", manifest=rel))
     workspaces = data.get("workspaces")
     patterns: list[str] = []
@@ -134,21 +136,29 @@ def parse_package_lock(path: Path) -> tuple[dict[str, dict[str, Any]], list[dict
         for location, meta in packages.items():
             if not location or not isinstance(meta, dict) or not meta.get("version"):
                 continue
-            if location.startswith("node_modules/"):
-                name = location.rsplit("node_modules/", 1)[-1]
-            elif "/node_modules/" in location:
+            if location.startswith("node_modules/") or "/node_modules/" in location:
                 name = location.rsplit("node_modules/", 1)[-1]
             else:
                 continue
-            resolved[name] = {"version": str(meta["version"]), "dev": bool(meta.get("dev")), "resolved": meta.get("resolved")}
+            resolved[name] = {
+                "version": str(meta["version"]),
+                "dev": bool(meta.get("dev")),
+                "resolved": meta.get("resolved"),
+            }
         return resolved, errors
     dependencies = data.get("dependencies") if isinstance(data, dict) else None
     if isinstance(dependencies, dict):
-        stack: list[tuple[str, dict[str, Any]]] = [(name, meta) for name, meta in dependencies.items() if isinstance(meta, dict)]
+        stack: list[tuple[str, dict[str, Any]]] = [
+            (name, meta) for name, meta in dependencies.items() if isinstance(meta, dict)
+        ]
         while stack:
             name, meta = stack.pop()
             if meta.get("version"):
-                resolved[name] = {"version": str(meta["version"]), "dev": bool(meta.get("dev")), "resolved": meta.get("resolved")}
+                resolved[name] = {
+                    "version": str(meta["version"]),
+                    "dev": bool(meta.get("dev")),
+                    "resolved": meta.get("resolved"),
+                }
             nested = meta.get("dependencies")
             if isinstance(nested, dict):
                 stack.extend((n, m) for n, m in nested.items() if isinstance(m, dict))
@@ -173,7 +183,11 @@ def parse_yarn_lock(path: Path) -> tuple[dict[str, dict[str, Any]], list[dict[st
             for part in keys.split(","):
                 cleaned = part.strip().strip('"')
                 if "@" in cleaned:
-                    name = cleaned.rsplit("@", 1)[0] if not cleaned.startswith("@") else "@" + cleaned[1:].rsplit("@", 1)[0]
+                    name = (
+                        cleaned.rsplit("@", 1)[0]
+                        if not cleaned.startswith("@")
+                        else "@" + cleaned[1:].rsplit("@", 1)[0]
+                    )
                     current_names.append(name)
             in_block = True
         elif in_block:
@@ -201,7 +215,13 @@ def _pep508_range(raw: str) -> dict[str, Any]:
         kind = "git" if url.startswith(("git+", "https://github")) else "registry"
         return {"name": name, "range": None, "marker": marker, "source_kind": kind, "target": url}
     if rest.startswith(("http://", "https://", "git+", "file:")):
-        return {"name": name, "range": None, "marker": marker, "source_kind": "git" if "git+" in rest else "local", "target": rest}
+        return {
+            "name": name,
+            "range": None,
+            "marker": marker,
+            "source_kind": "git" if "git+" in rest else "local",
+            "target": rest,
+        }
     spec = rest.split("(")[0].split(";")[0].strip() if rest else None
     if rest.startswith("(") and rest.endswith(")"):
         spec = rest[1:-1].strip()
@@ -274,14 +294,36 @@ def parse_pyproject(path: Path) -> tuple[list[dict[str, Any]], list[str], list[d
     if isinstance(dependencies, list):
         for raw in dependencies:
             info = _pep508_range(str(raw))
-            nodes.append(_node("pip", str(info["name"]), declared_range=info.get("range"), direct=True, scope="runtime", source_kind=str(info.get("source_kind", "registry")), marker=info.get("marker"), manifest=path.name))
+            nodes.append(
+                _node(
+                    "pip",
+                    str(info["name"]),
+                    declared_range=info.get("range"),
+                    direct=True,
+                    scope="runtime",
+                    source_kind=str(info.get("source_kind", "registry")),
+                    marker=info.get("marker"),
+                    manifest=path.name,
+                )
+            )
     optional = project.get("optional-dependencies", {}) if isinstance(project, dict) else {}
     if isinstance(optional, dict):
         for _group, entries in optional.items():
             if isinstance(entries, list):
                 for raw in entries:
                     info = _pep508_range(str(raw))
-                    nodes.append(_node("pip", str(info["name"]), declared_range=info.get("range"), direct=True, scope="optional", source_kind="registry", marker=info.get("marker"), manifest=path.name))
+                    nodes.append(
+                        _node(
+                            "pip",
+                            str(info["name"]),
+                            declared_range=info.get("range"),
+                            direct=True,
+                            scope="optional",
+                            source_kind="registry",
+                            marker=info.get("marker"),
+                            manifest=path.name,
+                        )
+                    )
     groups = data.get("dependency-groups", {})
     if isinstance(groups, dict):
         for _group, entries in groups.items():
@@ -289,7 +331,18 @@ def parse_pyproject(path: Path) -> tuple[list[dict[str, Any]], list[str], list[d
                 for raw in entries:
                     if isinstance(raw, str):
                         info = _pep508_range(raw)
-                        nodes.append(_node("pip", str(info["name"]), declared_range=info.get("range"), direct=True, scope="dev", source_kind="registry", marker=info.get("marker"), manifest=path.name))
+                        nodes.append(
+                            _node(
+                                "pip",
+                                str(info["name"]),
+                                declared_range=info.get("range"),
+                                direct=True,
+                                scope="dev",
+                                source_kind="registry",
+                                marker=info.get("marker"),
+                                manifest=path.name,
+                            )
+                        )
     tool = data.get("tool", {}) if isinstance(data.get("tool"), dict) else {}
     poetry = tool.get("poetry", {}) if isinstance(tool, dict) else {}
     poetry_deps = poetry.get("dependencies", {}) if isinstance(poetry, dict) else {}
@@ -297,19 +350,47 @@ def parse_pyproject(path: Path) -> tuple[list[dict[str, Any]], list[str], list[d
         for name, raw in poetry_deps.items():
             if str(name).lower() == "python":
                 continue
-            version_range = raw if isinstance(raw, str) else (str(raw.get("version")) if isinstance(raw, dict) and raw.get("version") else None)
+            version_range = (
+                raw
+                if isinstance(raw, str)
+                else (str(raw.get("version")) if isinstance(raw, dict) and raw.get("version") else None)
+            )
             source_kind = "git" if isinstance(raw, dict) and raw.get("git") else "registry"
             if isinstance(raw, dict) and raw.get("path"):
                 source_kind = "local"
-            nodes.append(_node("pip", str(name), declared_range=version_range, direct=True, scope="runtime", source_kind=source_kind, manifest=path.name))
+            nodes.append(
+                _node(
+                    "pip",
+                    str(name),
+                    declared_range=version_range,
+                    direct=True,
+                    scope="runtime",
+                    source_kind=source_kind,
+                    manifest=path.name,
+                )
+            )
         dev_group = poetry.get("group", {})
         if isinstance(dev_group, dict):
             for _group_name, group_data in dev_group.items():
                 group_deps = group_data.get("dependencies", {}) if isinstance(group_data, dict) else {}
                 if isinstance(group_deps, dict):
                     for name, raw in group_deps.items():
-                        version_range = raw if isinstance(raw, str) else (str(raw.get("version")) if isinstance(raw, dict) and raw.get("version") else None)
-                        nodes.append(_node("pip", str(name), declared_range=version_range, direct=True, scope="dev", source_kind="registry", manifest=path.name))
+                        version_range = (
+                            raw
+                            if isinstance(raw, str)
+                            else (str(raw.get("version")) if isinstance(raw, dict) and raw.get("version") else None)
+                        )
+                        nodes.append(
+                            _node(
+                                "pip",
+                                str(name),
+                                declared_range=version_range,
+                                direct=True,
+                                scope="dev",
+                                source_kind="registry",
+                                manifest=path.name,
+                            )
+                        )
     uv = tool.get("uv", {}) if isinstance(tool, dict) else {}
     workspace = uv.get("workspace", {}) if isinstance(uv, dict) else {}
     members = workspace.get("members", []) if isinstance(workspace, dict) else []
@@ -342,11 +423,20 @@ def parse_toml_lock(path: Path) -> tuple[dict[str, dict[str, Any]], list[dict[st
                 continue
             name = rec.normalize_package_name("pip" if path.name != "Cargo.lock" else "cargo", str(package["name"]))
             source = str(package.get("source", "registry")) if package.get("source") else "registry"
-            source_kind = "git" if source.startswith("git+") else "local" if source.startswith(("editable+", "archive+", "file:")) else "registry"
-            if path.name == "Cargo.lock":
-                source_kind = "registry" if not source or source == "registry" else "git" if source.startswith("git+") else "local"
-            direct_map[name] = [str(dep.get("name")) for dep in package.get("dependencies", []) if isinstance(dep, dict) and dep.get("name")] if isinstance(package.get("dependencies"), list) else []
-            resolved[name] = {"version": str(package.get("version")) if package.get("version") else None, "dev": False, "resolved": source}
+            direct_map[name] = (
+                [
+                    str(dep.get("name"))
+                    for dep in package.get("dependencies", [])
+                    if isinstance(dep, dict) and dep.get("name")
+                ]
+                if isinstance(package.get("dependencies"), list)
+                else []
+            )
+            resolved[name] = {
+                "version": str(package.get("version")) if package.get("version") else None,
+                "dev": False,
+                "resolved": source,
+            }
     return resolved, errors, direct_map
 
 
@@ -364,14 +454,29 @@ def parse_cargo_toml(path: Path) -> tuple[list[dict[str, Any]], list[str], list[
             return
         for name, raw in section.items():
             if isinstance(raw, str):
-                nodes.append(_node("cargo", str(name), declared_range=raw, direct=True, scope=scope, manifest=path.name))
+                nodes.append(
+                    _node("cargo", str(name), declared_range=raw, direct=True, scope=scope, manifest=path.name)
+                )
             elif isinstance(raw, dict):
                 if raw.get("path"):
-                    nodes.append(_node("cargo", str(name), direct=True, scope=scope, source_kind="local", manifest=path.name))
+                    nodes.append(
+                        _node("cargo", str(name), direct=True, scope=scope, source_kind="local", manifest=path.name)
+                    )
                 elif raw.get("git"):
-                    nodes.append(_node("cargo", str(name), direct=True, scope=scope, source_kind="git", manifest=path.name))
+                    nodes.append(
+                        _node("cargo", str(name), direct=True, scope=scope, source_kind="git", manifest=path.name)
+                    )
                 else:
-                    nodes.append(_node("cargo", str(name), declared_range=str(raw.get("version")) if raw.get("version") else None, direct=True, scope="optional" if raw.get("optional") else scope, manifest=path.name))
+                    nodes.append(
+                        _node(
+                            "cargo",
+                            str(name),
+                            declared_range=str(raw.get("version")) if raw.get("version") else None,
+                            direct=True,
+                            scope="optional" if raw.get("optional") else scope,
+                            manifest=path.name,
+                        )
+                    )
 
     for key, scope in (("dependencies", "runtime"), ("dev-dependencies", "dev"), ("build-dependencies", "build")):
         add_section(data.get(key), scope)
@@ -379,7 +484,11 @@ def parse_cargo_toml(path: Path) -> tuple[list[dict[str, Any]], list[str], list[
     if isinstance(target, dict):
         for _triple, section in target.items():
             if isinstance(section, dict):
-                for key, scope in (("dependencies", "runtime"), ("dev-dependencies", "dev"), ("build-dependencies", "build")):
+                for key, scope in (
+                    ("dependencies", "runtime"),
+                    ("dev-dependencies", "dev"),
+                    ("build-dependencies", "build"),
+                ):
                     add_section(section.get(key), scope)
     workspace = data.get("workspace", {}) if isinstance(data.get("workspace"), dict) else {}
     workspace_members = workspace.get("members", []) if isinstance(workspace, dict) else []
@@ -417,7 +526,17 @@ def parse_go_mod(path: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]
         if line.startswith("require "):
             parts = line.split()
             if len(parts) >= 3:
-                nodes.append(_node("go", parts[1], declared_range=parts[2], resolved_version=parts[2], direct="// indirect" not in line, scope="runtime", manifest=path.name))
+                nodes.append(
+                    _node(
+                        "go",
+                        parts[1],
+                        declared_range=parts[2],
+                        resolved_version=parts[2],
+                        direct="// indirect" not in line,
+                        scope="runtime",
+                        manifest=path.name,
+                    )
+                )
             continue
         if line.startswith("replace "):
             parts = line.split()
@@ -428,13 +547,31 @@ def parse_go_mod(path: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]
             parts = line.split()
             if len(parts) >= 2:
                 indirect = "// indirect" in line
-                nodes.append(_node("go", parts[0], declared_range=parts[1], resolved_version=parts[1], direct=not indirect, scope="runtime", manifest=path.name))
+                nodes.append(
+                    _node(
+                        "go",
+                        parts[0],
+                        declared_range=parts[1],
+                        resolved_version=parts[1],
+                        direct=not indirect,
+                        scope="runtime",
+                        manifest=path.name,
+                    )
+                )
         if in_replace and line:
             replacements.append({"raw": line})
     for node in nodes:
         for replacement in replacements:
             if replacement.get("from") == node["name"]:
-                node["source_kind"] = "local" if "=>" in str(replacement.get("raw", "")) and ("../" in str(replacement.get("raw", "")) or "/" in str(replacement.get("raw", "").split("=>")[-1].strip().split()[0])) else "git"
+                node["source_kind"] = (
+                    "local"
+                    if "=>" in str(replacement.get("raw", ""))
+                    and (
+                        "../" in str(replacement.get("raw", ""))
+                        or "/" in str(replacement.get("raw", "").split("=>")[-1].strip().split()[0])
+                    )
+                    else "git"
+                )
                 node["declared_range"] = str(replacement.get("raw", ""))[:200]
     return nodes, replacements, errors
 
@@ -452,7 +589,11 @@ def parse_pipfile_lock(path: Path) -> tuple[dict[str, dict[str, Any]], list[dict
                 for name, meta in group.items():
                     if isinstance(meta, dict):
                         version = str(meta.get("version", "")).lstrip("=")
-                        resolved[rec.normalize_package_name("pip", str(name))] = {"version": version or None, "dev": scope == "dev", "resolved": meta.get("index")}
+                        resolved[rec.normalize_package_name("pip", str(name))] = {
+                            "version": version or None,
+                            "dev": scope == "dev",
+                            "resolved": meta.get("index"),
+                        }
     return resolved, []
 
 
@@ -515,7 +656,9 @@ def analyze_project(root: Path) -> dict[str, Any]:
             manifests.append("yarn.lock")
             add_errors(errs)
         else:
-            unsupported.append("npm/pnpm: no package-lock.json or yarn.lock found; transitive resolution unavailable (pnpm-lock.yaml parsing is unsupported)")
+            unsupported.append(
+                "npm/pnpm: no package-lock.json or yarn.lock found; transitive resolution unavailable (pnpm-lock.yaml parsing is unsupported)"
+            )
         nodes.extend(_merge_declared_resolved(declared, resolved, "npm"))
         for member in members:
             manifests.append(str(member.relative_to(root)) if member.is_relative_to(root) else member.name)
@@ -555,7 +698,9 @@ def analyze_project(root: Path) -> dict[str, Any]:
         add_errors(errs)
         nodes.extend(_merge_declared_resolved([], resolved, "pip"))
     if list(root.glob("requirements*.txt")) and not requirements.is_file() and not pyproject.is_file():
-        unsupported.append("requirements files other than requirements.txt are not auto-discovered; pass the project root containing requirements.txt")
+        unsupported.append(
+            "requirements files other than requirements.txt are not auto-discovered; pass the project root containing requirements.txt"
+        )
 
     cargo_toml = root / "Cargo.toml"
     if cargo_toml.is_file():
@@ -589,12 +734,20 @@ def analyze_project(root: Path) -> dict[str, Any]:
         manifests.append("go.mod")
         declared, _replacements, errs = parse_go_mod(go_mod)
         add_errors(errs)
-        resolved = {str(node["name"]): {"version": node.get("resolved_version"), "dev": False} for node in declared if node.get("resolved_version")}
+        resolved = {
+            str(node["name"]): {"version": node.get("resolved_version"), "dev": False}
+            for node in declared
+            if node.get("resolved_version")
+        }
         nodes.extend(_merge_declared_resolved(declared, resolved, "go"))
-        unsupported.append("go: go.sum hashes are not used as version evidence; go.mod requirements are the resolved set")
+        unsupported.append(
+            "go: go.sum hashes are not used as version evidence; go.mod requirements are the resolved set"
+        )
 
     if (root / "pnpm-lock.yaml").is_file() and "package-lock.json" not in manifests and "yarn.lock" not in manifests:
-        unsupported.append("pnpm-lock.yaml parsing is unsupported; declared ranges from package.json are still reported")
+        unsupported.append(
+            "pnpm-lock.yaml parsing is unsupported; declared ranges from package.json are still reported"
+        )
 
     for node in nodes:
         node["component_id"] = rec.stable_component_id(str(node["ecosystem"]), str(node["name"]))
@@ -611,7 +764,12 @@ def analyze_project(root: Path) -> dict[str, Any]:
                         "reason": "resolved version does not satisfy declared range",
                     }
                 )
-        elif node.get("declared_range") and node.get("direct") and node.get("source_kind") == "registry" and not node.get("resolved_version"):
+        elif (
+            node.get("declared_range")
+            and node.get("direct")
+            and node.get("source_kind") == "registry"
+            and not node.get("resolved_version")
+        ):
             mismatches.append(
                 {
                     "component_id": node["component_id"],

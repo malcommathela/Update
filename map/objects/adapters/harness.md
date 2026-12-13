@@ -21,7 +21,7 @@ The core must not know harness quirks: Gemini needs JSON-only stdout, Cursor wan
 - `install_adapter` / `uninstall_adapter`: additive JSON merge, refuses unrelated overwrites, removal only of Update entries.
 - `extract_observation`: tool name, cwd basename, known PM program only.
 
-Citations: `update/harness.py` CAPABILITIES table, `update/harness.py` opencode_plugin_js, install_adapter/uninstall_adapter, extract_observation
+Citations: `update/harness.py:14` CAPABILITIES table, `update/harness.py:115` opencode_plugin_js, `update/harness.py:325` install_adapter, `update/harness.py:413` extract_observation
 
 ## Connected to
 

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from update import records as rec
 from update.discovery import DiscoveryCommandError, run_argv
@@ -22,7 +23,9 @@ def _bare(version: str) -> str:
     return text[1:] if text[:1] in ("v", "V") and len(text) > 1 and text[1].isdigit() else text
 
 
-def build_apply_command(component: dict[str, Any], target: str, *, project_root: Path | None = None) -> list[str] | None:
+def build_apply_command(
+    component: dict[str, Any], target: str, *, project_root: Path | None = None
+) -> list[str] | None:
     ecosystem = str(component.get("ecosystem", "")).lower()
     name = str(component.get("name", ""))
     evidence = component.get("evidence", {}) if isinstance(component.get("evidence"), dict) else {}
@@ -61,7 +64,9 @@ def build_verify_command(component: dict[str, Any]) -> list[str] | None:
     return None
 
 
-def default_verifier(component: dict[str, Any], target: str, project_root: Path | None = None, *, runner: Runner = run_argv) -> str | None:
+def default_verifier(
+    component: dict[str, Any], target: str, project_root: Path | None = None, *, runner: Runner = run_argv
+) -> str | None:
     import json
 
     ecosystem = str(component.get("ecosystem", "")).lower()
@@ -106,7 +111,9 @@ class Executor:
         self.store = store
         self.runner = runner
         if verifier is None:
-            self.verifier = lambda component, target, project_root: default_verifier(component, target, project_root, runner=runner)
+            self.verifier = lambda component, target, project_root: default_verifier(
+                component, target, project_root, runner=runner
+            )
         else:
             self.verifier = verifier
 
@@ -118,7 +125,9 @@ class Executor:
             "ecosystem": component.get("ecosystem"),
             "current_version": component.get("observed_version"),
             "target_version": _bare(target),
-            "risk": bump_kind(str(component.get("observed_version") or ""), _bare(target)) if component.get("observed_version") else "unknown",
+            "risk": bump_kind(str(component.get("observed_version") or ""), _bare(target))
+            if component.get("observed_version")
+            else "unknown",
             "command": command,
             "supported": command is not None,
             "project_root_name": project_root.name if project_root else None,
@@ -138,7 +147,14 @@ class Executor:
         inventory = self.store.load_inventory()
         component = inventory.get(component_id)
         if component is None:
-            event = rec.make_maintenance(component_id=component_id, action="update", outcome="denied", target_version=_bare(target), reason="component not in inventory", approval=approval)
+            event = rec.make_maintenance(
+                component_id=component_id,
+                action="update",
+                outcome="denied",
+                target_version=_bare(target),
+                reason="component not in inventory",
+                approval=approval,
+            )
             self.store.append_maintenance([event])
             return {"status": "denied", "reason": "component not in inventory", "maintenance_id": event["id"]}
         current = str(component.get("observed_version") or "")
@@ -156,7 +172,13 @@ class Executor:
             "approval": approval,
         }
         if dry_run:
-            event = rec.make_maintenance(outcome="planned", reason="dry-run plan; no software was modified", tests=[], verification={"plan": plan}, **base_event)
+            event = rec.make_maintenance(
+                outcome="planned",
+                reason="dry-run plan; no software was modified",
+                tests=[],
+                verification={"plan": plan},
+                **base_event,
+            )
             self.store.append_maintenance([event])
             return {"status": "planned", "plan": plan, "maintenance_id": event["id"]}
         denial_reasons: list[str] = []
@@ -164,7 +186,11 @@ class Executor:
             denial_reasons.append("explicit approval is required before installing or upgrading")
         if risk == "major" and not approved_major:
             denial_reasons.append("major changes require explicit major approval")
-        if approval and approval.get("background") and not self.store.load_config().get("allow_background_updates", False):
+        if (
+            approval
+            and approval.get("background")
+            and not self.store.load_config().get("allow_background_updates", False)
+        ):
             denial_reasons.append("background updates require allow_background_updates in local config")
         if not plan["supported"]:
             denial_reasons.append("no supported package-manager command is known for this component")
@@ -175,26 +201,51 @@ class Executor:
         if current and compare_versions(bare_target, _bare(current)) <= 0:
             denial_reasons.append("target is not newer than the observed version")
         if denial_reasons:
-            event = rec.make_maintenance(outcome="denied", reason="; ".join(denial_reasons), tests=[], verification={"plan": plan}, **base_event)
+            event = rec.make_maintenance(
+                outcome="denied", reason="; ".join(denial_reasons), tests=[], verification={"plan": plan}, **base_event
+            )
             self.store.append_maintenance([event])
-            return {"status": "denied", "reason": "; ".join(denial_reasons), "plan": plan, "maintenance_id": event["id"]}
+            return {
+                "status": "denied",
+                "reason": "; ".join(denial_reasons),
+                "plan": plan,
+                "maintenance_id": event["id"],
+            }
 
         branch: str | None = None
         affected: list[str] = []
         if project_root is not None:
             project_root = Path(project_root)
             if not project_root.is_dir():
-                event = rec.make_maintenance(outcome="failed", reason=f"project root does not exist: {project_root.name}", tests=[], rollback={"previous_version": current}, **base_event)
+                event = rec.make_maintenance(
+                    outcome="failed",
+                    reason=f"project root does not exist: {project_root.name}",
+                    tests=[],
+                    rollback={"previous_version": current},
+                    **base_event,
+                )
                 self.store.append_maintenance([event])
                 return {"status": "failed", "reason": "project root does not exist", "maintenance_id": event["id"]}
             try:
                 dirty = self.runner(["git", "-C", str(project_root), "status", "--porcelain"]).strip()
             except DiscoveryCommandError as exc:
-                event = rec.make_maintenance(outcome="failed", reason=f"could not inspect worktree: {exc}", tests=[], rollback={"previous_version": current}, **base_event)
+                event = rec.make_maintenance(
+                    outcome="failed",
+                    reason=f"could not inspect worktree: {exc}",
+                    tests=[],
+                    rollback={"previous_version": current},
+                    **base_event,
+                )
                 self.store.append_maintenance([event])
                 return {"status": "failed", "reason": "could not inspect worktree", "maintenance_id": event["id"]}
             if dirty:
-                event = rec.make_maintenance(outcome="denied", reason="project worktree is dirty; user changes must be preserved", tests=[], rollback={"previous_version": current}, **base_event)
+                event = rec.make_maintenance(
+                    outcome="denied",
+                    reason="project worktree is dirty; user changes must be preserved",
+                    tests=[],
+                    rollback={"previous_version": current},
+                    **base_event,
+                )
                 self.store.append_maintenance([event])
                 return {"status": "denied", "reason": "dirty worktree", "maintenance_id": event["id"]}
             branch = f"update/{_slug(str(component.get('name')))}-{_slug(bare_target)}"
@@ -202,13 +253,26 @@ class Executor:
                 self.runner(["git", "-C", str(project_root), "checkout", "-b", branch])
                 affected.append(f"git-branch:{branch}")
             except DiscoveryCommandError as exc:
-                event = rec.make_maintenance(outcome="failed", reason=f"could not create reversible branch: {exc}", tests=[], rollback={"previous_version": current}, **base_event)
+                event = rec.make_maintenance(
+                    outcome="failed",
+                    reason=f"could not create reversible branch: {exc}",
+                    tests=[],
+                    rollback={"previous_version": current},
+                    **base_event,
+                )
                 self.store.append_maintenance([event])
                 return {"status": "failed", "reason": "could not create branch", "maintenance_id": event["id"]}
 
         command = plan["command"]
         assert command is not None
-        started = rec.make_maintenance(outcome="started", reason="approved update started", tests=[], verification={"plan": plan}, rollback={"previous_version": current, "branch": branch} if branch else {"previous_version": current}, **base_event)
+        started = rec.make_maintenance(
+            outcome="started",
+            reason="approved update started",
+            tests=[],
+            verification={"plan": plan},
+            rollback={"previous_version": current, "branch": branch} if branch else {"previous_version": current},
+            **base_event,
+        )
         self.store.append_maintenance([started])
         try:
             self.runner(list(command), cwd=project_root) if project_root else self.runner(list(command))
@@ -218,7 +282,13 @@ class Executor:
                 reason=f"package manager command failed: {exc}",
                 tests=[],
                 affected_files=affected,
-                rollback={"previous_version": current, "branch": branch, "recovery": f"reinstall {_bare(current)} or return to branch {branch}" if branch else f"reinstall previous version {current}"},
+                rollback={
+                    "previous_version": current,
+                    "branch": branch,
+                    "recovery": f"reinstall {_bare(current)} or return to branch {branch}"
+                    if branch
+                    else f"reinstall previous version {current}",
+                },
                 **base_event,
             )
             self.store.append_maintenance([event])
@@ -236,7 +306,12 @@ class Executor:
                 **base_event,
             )
             self.store.append_maintenance([event])
-            return {"status": "partial", "reason": "verification mismatch", "observed_version": observed, "maintenance_id": event["id"]}
+            return {
+                "status": "partial",
+                "reason": "verification mismatch",
+                "observed_version": observed,
+                "maintenance_id": event["id"],
+            }
 
         test_results: list[dict[str, Any]] = []
         if test_command:

@@ -21,7 +21,7 @@ One validated shape per record is what makes inventory, releases and history que
 - `make_maintenance` / `validate_maintenance`: append-only event with outcome enum, approval, tests, verification, rollback.
 - `redact`: secret-like keys become `[redacted]`; URL credentials stripped everywhere including free text.
 
-Citations: `update/records.py:197` make_inventory area, `update/records.py:236` make_release area, `update/records.py:275` make_maintenance area
+Citations: `update/records.py:205` make_inventory, `update/records.py:246` make_release, `update/records.py:285` make_maintenance
 
 ## Connected to
 

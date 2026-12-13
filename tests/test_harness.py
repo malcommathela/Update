@@ -49,7 +49,15 @@ class HarnessTests(unittest.TestCase):
             project = Path(temp)
             settings = project / ".claude" / "settings.json"
             settings.parent.mkdir(parents=True)
-            settings.write_text(json.dumps({"hooks": {"Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "my-hook"}]}]}, "theme": "dark"}), encoding="utf-8")
+            settings.write_text(
+                json.dumps(
+                    {
+                        "hooks": {"Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "my-hook"}]}]},
+                        "theme": "dark",
+                    }
+                ),
+                encoding="utf-8",
+            )
             install_adapter("claude", project)
             merged = json.loads(settings.read_text(encoding="utf-8"))
             self.assertEqual(merged["theme"], "dark")
@@ -71,7 +79,11 @@ class HarnessTests(unittest.TestCase):
                 install_adapter("opencode", project)
 
     def test_observation_redacts_shell_command_and_secrets(self) -> None:
-        payload = {"tool_name": "Bash", "cwd": "/home/user/secret-project", "tool_input": {"command": "npm install --token=abc123 demo"}}
+        payload = {
+            "tool_name": "Bash",
+            "cwd": "/home/user/secret-project",
+            "tool_input": {"command": "npm install --token=abc123 demo"},
+        }
         observation = extract_observation(payload, harness="claude")
         encoded = json.dumps(observation)
         self.assertNotIn("abc123", encoded)
@@ -89,7 +101,15 @@ class HarnessTests(unittest.TestCase):
 
     def test_session_start_lines_dedupe_and_acknowledge(self) -> None:
         state: dict = {"findings": []}
-        finding = {"component_id": "npm:demo", "name": "demo", "status": "recommended", "current_version": "1.0.0", "candidate_version": "1.1.0", "risk": "minor", "advisories": []}
+        finding = {
+            "component_id": "npm:demo",
+            "name": "demo",
+            "status": "recommended",
+            "current_version": "1.0.0",
+            "candidate_version": "1.1.0",
+            "risk": "minor",
+            "advisories": [],
+        }
         persist_findings(state, [finding])
         persist_findings(state, [finding])
         self.assertEqual(len(state["findings"]), 1)

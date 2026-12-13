@@ -58,7 +58,10 @@ def main(argv: list[str] | None = None) -> int:
             import_match = IMPORT_RE.match(line.strip())
             if import_match and not import_match.group(1).startswith(("/", "~")):
                 checked += 1
-                if not (path.parent / import_match.group(1)).exists() and not (root / import_match.group(1).lstrip("./")).exists():
+                if (
+                    not (path.parent / import_match.group(1)).exists()
+                    and not (root / import_match.group(1).lstrip("./")).exists()
+                ):
                     broken.append(f"{relative}: @{import_match.group(1)}")
             for match in LINK_RE.finditer(line):
                 target = match.group(1)

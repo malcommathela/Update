@@ -4,15 +4,25 @@ import argparse
 import json
 import shutil
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
-from update import __version__, discovery, harness as harness_mod, records as rec
+from update import __version__, discovery
+from update import harness as harness_mod
+from update import records as rec
 from update.deps import analyze_project
 from update.evaluate import evaluate_all
 from update.execute import Executor, build_apply_command
 from update.notify import acknowledge_findings, build_report, persist_findings, render_report
-from update.releases import OfflineError, RateLimitedError, ReleaseSourceError, UnsupportedSourceError, fetch_component_releases, osv_advisories
+from update.releases import (
+    OfflineError,
+    RateLimitedError,
+    ReleaseSourceError,
+    UnsupportedSourceError,
+    fetch_component_releases,
+    osv_advisories,
+)
 from update.schedule import SessionLockHeld, due_windows, run_due_check, validate_config
 from update.store import Store
 
@@ -45,7 +55,12 @@ def upsert_dependency_nodes(store: Store, analyses: list[dict[str, Any]]) -> int
     for analysis in analyses:
         all_nodes.extend(analysis.get("nodes", []))
     records: list[dict[str, Any]] = []
-    source_kind_by_ecosystem = {"npm": "npm-registry", "pip": "pypi-registry", "cargo": "crates-registry", "go": "go-proxy"}
+    source_kind_by_ecosystem = {
+        "npm": "npm-registry",
+        "pip": "pypi-registry",
+        "cargo": "crates-registry",
+        "go": "go-proxy",
+    }
     for node in all_nodes:
         ecosystem = str(node.get("ecosystem", "unknown"))
         name = str(node.get("name", ""))
@@ -110,14 +125,32 @@ def run_check_pipeline(
     releases_added = 0
     releases_duplicates = 0
     advisories_by_component: dict[str, list[str]] = {}
-    targets = [component_id for component_id in sorted(inventory) if inventory[component_id].get("tracking_state") != "ignored"] if not offline else []
+    targets = (
+        [
+            component_id
+            for component_id in sorted(inventory)
+            if inventory[component_id].get("tracking_state") != "ignored"
+        ]
+        if not offline
+        else []
+    )
 
     def fetch_one(component_id: str) -> tuple[str, list[dict[str, Any]] | None, dict[str, Any] | None, list[str]]:
         component = inventory[component_id]
         try:
             fetched = fetch_component_releases(component, **kwargs)
         except RateLimitedError as exc:
-            return component_id, None, {"component_id": component_id, "kind": "rate-limited", "error": str(exc), "retry_after": exc.retry_after}, []
+            return (
+                component_id,
+                None,
+                {
+                    "component_id": component_id,
+                    "kind": "rate-limited",
+                    "error": str(exc),
+                    "retry_after": exc.retry_after,
+                },
+                [],
+            )
         except OfflineError as exc:
             return component_id, None, {"component_id": component_id, "kind": "offline", "error": str(exc)}, []
         except UnsupportedSourceError as exc:
@@ -125,11 +158,22 @@ def run_check_pipeline(
         except ReleaseSourceError as exc:
             return component_id, None, {"component_id": component_id, "kind": "source-error", "error": str(exc)}, []
         except Exception as exc:
-            return component_id, None, {"component_id": component_id, "kind": "source-error", "error": str(exc)[:300]}, []
+            return (
+                component_id,
+                None,
+                {"component_id": component_id, "kind": "source-error", "error": str(exc)[:300]},
+                [],
+            )
         advisory_ids: list[str] = []
         current = component.get("observed_version")
         if current:
-            ids, _error = osv_advisories(str(component.get("ecosystem", "")), str(component.get("name", "")), str(current), offline=offline, **({"transport": transport} if transport is not None else {}))
+            ids, _error = osv_advisories(
+                str(component.get("ecosystem", "")),
+                str(component.get("name", "")),
+                str(current),
+                offline=offline,
+                **({"transport": transport} if transport is not None else {}),
+            )
             advisory_ids = ids
         return component_id, fetched, None, advisory_ids
 
@@ -174,7 +218,12 @@ def run_check_pipeline(
         outcome="succeeded" if not failures else "partial",
         reason=f"maintenance check evaluated {len(findings)} components; {len(recommended)} recommended, {len(blocked)} blocked, {len(failures)} source failures",
         tests=[],
-        verification={"findings": persist_outcome, "failures": failures, "offline": offline, "projects_analyzed": len(analyses)},
+        verification={
+            "findings": persist_outcome,
+            "failures": failures,
+            "offline": offline,
+            "projects_analyzed": len(analyses),
+        },
     )
     store.append_maintenance([event])
     return {
@@ -266,8 +315,18 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     due = due_windows(__import__("datetime").datetime.now().astimezone(), config, store.load_state())
     harness_status: dict[str, Any] = {}
     for name in harness_mod.HARNESSES:
-        binary = {"opencode": "opencode", "claude": "claude", "codex": "codex", "gemini": "gemini", "copilot": "copilot", "cursor": "cursor"}[name]
-        harness_status[name] = {"binary": shutil.which(binary), "capability_status": harness_mod.CAPABILITIES[name]["status"]}
+        binary = {
+            "opencode": "opencode",
+            "claude": "claude",
+            "codex": "codex",
+            "gemini": "gemini",
+            "copilot": "copilot",
+            "cursor": "cursor",
+        }[name]
+        harness_status[name] = {
+            "binary": shutil.which(binary),
+            "capability_status": harness_mod.CAPABILITIES[name]["status"],
+        }
     data = {
         "version": __version__,
         "python": sys.version.split()[0],
@@ -285,7 +344,9 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         print(f"Update {data['version']} doctor")
         print(f"Python: {data['python']}")
         print(f"Workspace: {data['workspace']}")
-        print(f"Inventory: {data['inventory_components']} components; releases: {data['stored_releases']}; maintenance events: {data['maintenance_events']}")
+        print(
+            f"Inventory: {data['inventory_components']} components; releases: {data['stored_releases']}; maintenance events: {data['maintenance_events']}"
+        )
         print(f"Due windows now: {', '.join(data['due_windows']) or 'none'}")
         for name, status in harness_status.items():
             print(f"Harness {name}: binary={status['binary'] or 'absent'} capability={status['capability_status']}")
@@ -302,7 +363,9 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             repo_result = discovery.discover_repositories(roots)
     all_records = list(result["records"]) + list(repo_result["records"])
     outcome = store.upsert_inventory(all_records) if all_records else {"added": 0, "updated": 0, "version_held": 0}
-    print(f"Scan complete: {outcome['added']} added, {outcome['updated']} updated, {outcome['version_held']} version(s) held pending verified observation.")
+    print(
+        f"Scan complete: {outcome['added']} added, {outcome['updated']} updated, {outcome['version_held']} version(s) held pending verified observation."
+    )
     for item in result.get("unsupported", []):
         print(f"Unsupported: {item}")
     for failure in result.get("failures", []) + repo_result.get("failures", []):
@@ -356,7 +419,15 @@ def _cmd_releases(args: argparse.Namespace) -> int:
         try:
             releases = fetch_component_releases(component, offline=args.offline)
         except Exception as exc:
-            kind = "rate-limited" if isinstance(exc, RateLimitedError) else "offline" if isinstance(exc, OfflineError) else "unsupported" if isinstance(exc, UnsupportedSourceError) else "source-error"
+            kind = (
+                "rate-limited"
+                if isinstance(exc, RateLimitedError)
+                else "offline"
+                if isinstance(exc, OfflineError)
+                else "unsupported"
+                if isinstance(exc, UnsupportedSourceError)
+                else "source-error"
+            )
             failures.append({"component_id": component_id, "kind": kind, "error": str(exc)})
             continue
         outcome = store.add_releases(releases)
@@ -379,7 +450,9 @@ def _cmd_deps(args: argparse.Namespace) -> int:
     else:
         print(f"Project {analysis['root_name']}: {len(analysis['nodes'])} dependencies ({stored} stored locally).")
         for node in analysis["nodes"]:
-            print(f"  {node['ecosystem']} {node['name']} declared={node.get('declared_range')} resolved={node.get('resolved_version')} direct={node.get('direct')} scope={node.get('scope')}")
+            print(
+                f"  {node['ecosystem']} {node['name']} declared={node.get('declared_range')} resolved={node.get('resolved_version')} direct={node.get('direct')} scope={node.get('scope')}"
+            )
         for mismatch in analysis["mismatches"]:
             print(f"Mismatch: {mismatch['name']}: {mismatch['reason']}")
         for item in analysis["unsupported"]:
@@ -396,7 +469,12 @@ def _cmd_check(args: argparse.Namespace) -> int:
         discovered = list(discovery.discover_installed()["records"])
         if args.root and not args.no_repos:
             discovered += list(discovery.discover_repositories([Path(item) for item in args.root])["records"])
-    summary = run_check_pipeline(store, offline=args.offline, discovered=discovered, project_paths=[Path(item) for item in args.project] if args.project else None)
+    summary = run_check_pipeline(
+        store,
+        offline=args.offline,
+        discovered=discovered,
+        project_paths=[Path(item) for item in args.project] if args.project else None,
+    )
     print(
         f"Check complete: {summary['components']} components, {summary['releases_added']} releases added, "
         f"{len(summary['recommended'])} recommended, {len(summary['blocked'])} blocked, {len(summary['failures'])} failures."
@@ -419,7 +497,9 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         persist_findings(state, findings)
     for finding in findings:
         if finding["status"] in ("recommended", "blocked"):
-            print(f"{finding['name']}: {finding.get('current_version')} -> {finding.get('candidate_version')} [{finding['status']}/{finding['risk']}] {'; '.join(finding['reasons'] + finding['blocked_reasons'])}")
+            print(
+                f"{finding['name']}: {finding.get('current_version')} -> {finding.get('candidate_version')} [{finding['status']}/{finding['risk']}] {'; '.join(finding['reasons'] + finding['blocked_reasons'])}"
+            )
             command = None
             component = store.load_inventory().get(str(finding["component_id"]))
             if component and finding.get("candidate_version"):
@@ -438,9 +518,15 @@ def _cmd_update(args: argparse.Namespace) -> int:
     if component is None:
         print(f"component not found: {args.component}", file=sys.stderr)
         return 2
-    findings = evaluate_all(inventory, store.releases_by_component(), allow_prerelease=bool(store.load_config().get("allow_prerelease", False)))
+    findings = evaluate_all(
+        inventory,
+        store.releases_by_component(),
+        allow_prerelease=bool(store.load_config().get("allow_prerelease", False)),
+    )
     finding = next((item for item in findings if item["component_id"] == args.component), None)
-    target = args.version or (str(finding["candidate_version"]) if finding and finding.get("candidate_version") else None)
+    target = args.version or (
+        str(finding["candidate_version"]) if finding and finding.get("candidate_version") else None
+    )
     if not target:
         print("no candidate version found; run `update check` or pass --version", file=sys.stderr)
         return 2
@@ -474,7 +560,9 @@ def _cmd_report(args: argparse.Namespace) -> int:
 def _cmd_acknowledge(args: argparse.Namespace) -> int:
     store = get_store(args.workspace)
     with store.locked_state() as state:
-        count = acknowledge_findings(state, component_id=args.component, finding_key=args.finding_id, all_unacknowledged=bool(args.all))
+        count = acknowledge_findings(
+            state, component_id=args.component, finding_key=args.finding_id, all_unacknowledged=bool(args.all)
+        )
     print(f"Acknowledged {count} finding(s).")
     return 0
 
@@ -536,11 +624,15 @@ def _cmd_harness(args: argparse.Namespace) -> int:
         else:
             for name in harness_mod.HARNESSES:
                 cap = harness_mod.CAPABILITIES[name]
-                print(f"{name}: status={cap['status']} tested={cap.get('tested_version')} install={cap.get('install_scope')}")
+                print(
+                    f"{name}: status={cap['status']} tested={cap.get('tested_version')} install={cap.get('install_scope')}"
+                )
         return 0
     project = Path(args.project or ".")
     if args.harness_action == "install":
-        result = harness_mod.install_adapter(args.harness_name, project, dry_run=bool(args.dry_run), python_cmd=args.python_cmd)
+        result = harness_mod.install_adapter(
+            args.harness_name, project, dry_run=bool(args.dry_run), python_cmd=args.python_cmd
+        )
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0
     result = harness_mod.uninstall_adapter(args.harness_name, project, dry_run=bool(args.dry_run))
@@ -549,8 +641,12 @@ def _cmd_harness(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="update", description="Cross-harness local software update tracking. Read-only by default.")
-    parser.add_argument("--workspace", default=None, help="private local workspace (default: UPDATE_WORKSPACE or ~/.update/workspace)")
+    parser = argparse.ArgumentParser(
+        prog="update", description="Cross-harness local software update tracking. Read-only by default."
+    )
+    parser.add_argument(
+        "--workspace", default=None, help="private local workspace (default: UPDATE_WORKSPACE or ~/.update/workspace)"
+    )
     parser.add_argument("--version", action="version", version=f"update {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -564,7 +660,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor.add_argument("--format", choices=("text", "json"), default="text")
 
     p_scan = sub.add_parser("scan")
-    p_scan.add_argument("--root", action="append", default=[], help="directory to scan for git repositories (repeatable)")
+    p_scan.add_argument(
+        "--root", action="append", default=[], help="directory to scan for git repositories (repeatable)"
+    )
     p_scan.add_argument("--no-repos", action="store_true")
 
     p_register = sub.add_parser("register")
@@ -604,9 +702,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_update.add_argument("--approve", action="store_true")
     p_update.add_argument("--approve-major", action="store_true")
     p_update.add_argument("--background", action="store_true")
-    p_update.add_argument("--execute", action="store_true", help="actually run the package manager (default is dry-run plan)")
+    p_update.add_argument(
+        "--execute", action="store_true", help="actually run the package manager (default is dry-run plan)"
+    )
     p_update.add_argument("--project-root", default=None)
-    p_update.add_argument("--test-command", default=None, help="JSON list argv for post-update tests, e.g. '[\"npm\",\"test\"]'")
+    p_update.add_argument(
+        "--test-command", default=None, help='JSON list argv for post-update tests, e.g. \'["npm","test"]\''
+    )
 
     p_report = sub.add_parser("report")
     p_report.add_argument("--format", choices=("text", "markdown", "md", "json"), default="text")
@@ -648,7 +750,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_harness_uninstall.add_argument("harness_name", choices=list(harness_mod.HARNESSES))
     p_harness_uninstall.add_argument("--project", default=".")
     p_harness_uninstall.add_argument("--dry-run", action="store_true")
-    _ = p_doctor, p_scan, p_register, p_import, p_releases, p_deps, p_check, p_plan, p_update, p_report, p_ack, p_backup, p_session, p_observe, p_config
+    _ = (
+        p_doctor,
+        p_scan,
+        p_register,
+        p_import,
+        p_releases,
+        p_deps,
+        p_check,
+        p_plan,
+        p_update,
+        p_report,
+        p_ack,
+        p_backup,
+        p_session,
+        p_observe,
+        p_config,
+    )
     return parser
 
 

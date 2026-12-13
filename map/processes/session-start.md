@@ -20,8 +20,8 @@ Sessions are the only reliable trigger available without a daemon. Locking and p
 ## Steps
 
 1. Adapter fires: `update/harness.py` generators per harness.
-2. Core decides due windows and dedupes: `update/schedule.py:233` run_due_check.
-3. Pipeline runs and findings persist: `update/cli.py:90`; lines formatted by `update/harness.py` format_harness_output.
+2. Core decides due windows and dedupes: `update/schedule.py:244` run_due_check.
+3. Pipeline runs and findings persist: `update/cli.py:104`; lines formatted by `update/harness.py:451` format_harness_output.
 
 ## If you change this
 

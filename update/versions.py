@@ -198,7 +198,9 @@ def satisfies(version: str | None, range_text: str | None) -> bool | None:
     if not text:
         return True
     for alternative in text.split("||"):
-        clauses = [part.strip().strip(",") for part in re.split(r"\s+(?=[><=^~])|\s*,\s*", alternative.strip()) if part.strip()]
+        clauses = [
+            part.strip().strip(",") for part in re.split(r"\s+(?=[><=^~])|\s*,\s*", alternative.strip()) if part.strip()
+        ]
         if clauses and all(satisfies_clause(version, clause) for clause in clauses):
             return True
     return False

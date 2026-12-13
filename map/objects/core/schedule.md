@@ -23,7 +23,7 @@ Checks must happen during active sessions and never be claimed while dormant. Wi
 - `session_lock`: pid/timestamp lock file, reclaimed when stale (>10 min) or the pid is dead.
 - `run_due_check`: dedupes concurrent sessions around the injected check.
 
-Citations: `update/schedule.py:67` validate_windows, `update/schedule.py:93` window_start, `update/schedule.py:110` due_windows, `update/schedule.py:195` session_lock, `update/schedule.py:233` run_due_check
+Citations: `update/schedule.py:69` validate_windows, `update/schedule.py:95` window_start, `update/schedule.py:112` due_windows, `update/schedule.py:210` session_lock, `update/schedule.py:244` run_due_check
 
 ## Connected to
 

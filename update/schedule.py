@@ -4,11 +4,13 @@ import os
 import re
 import sys
 import time
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from datetime import date, datetime, time as dt_time, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
+from datetime import time as dt_time
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -57,7 +59,7 @@ def resolve_timezone(name: str | None, now: datetime | None = None) -> Any:
     if not name or name in ("local", "Local"):
         moment = now or datetime.now()
         local = moment.astimezone()
-        return local.tzinfo or timezone.utc
+        return local.tzinfo or UTC
     try:
         return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError) as exc:
@@ -93,7 +95,7 @@ def validate_config(config: dict[str, Any]) -> dict[str, Any]:
 def window_start(day: date, window_time: str, tz: Any) -> datetime:
     hour_text, minute_text = window_time.split(":")
     wall = datetime.combine(day, dt_time(int(hour_text), int(minute_text)), tzinfo=tz)
-    roundtrip = wall.astimezone(timezone.utc).astimezone(tz)
+    roundtrip = wall.astimezone(UTC).astimezone(tz)
     if roundtrip.replace(tzinfo=None) != wall.replace(tzinfo=None):
         gap = roundtrip.replace(tzinfo=None) - wall.replace(tzinfo=None)
         if gap < timedelta(0):
@@ -130,7 +132,15 @@ def due_windows(now: datetime, config: dict[str, Any], state: dict[str, Any]) ->
                 retry_at = None
             if retry_at is not None and local_now < retry_at.astimezone(tz):
                 continue
-        due.append(DueWindow(identity=identity, local_date=local_now.date().isoformat(), window_time=str(window_time), start=start, status=status))
+        due.append(
+            DueWindow(
+                identity=identity,
+                local_date=local_now.date().isoformat(),
+                window_time=str(window_time),
+                start=start,
+                status=status,
+            )
+        )
     return due
 
 
@@ -145,7 +155,7 @@ def record_window_outcome(
     error: str | None = None,
 ) -> dict[str, Any]:
     windows: dict[str, Any] = state.setdefault("windows", {})
-    stamp = now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    stamp = now.astimezone(UTC).isoformat().replace("+00:00", "Z")
     if success:
         for item in due:
             windows[item.identity] = {
@@ -163,7 +173,7 @@ def record_window_outcome(
         for item in due:
             attempts = int(windows.get(item.identity, {}).get("attempts", 0)) + 1
             delay = min(maximum, base * (2 ** (attempts - 1)))
-            retry_at = now.astimezone(timezone.utc) + timedelta(seconds=delay)
+            retry_at = now.astimezone(UTC) + timedelta(seconds=delay)
             windows[item.identity] = {
                 "status": "failed",
                 "attempts": attempts,
@@ -173,7 +183,12 @@ def record_window_outcome(
                 "run_id": run_id,
                 "error": (error or "check failed")[:500],
             }
-    state["last_check"] = {"run_id": run_id, "at": stamp, "success": success, "windows": [item.identity for item in due]}
+    state["last_check"] = {
+        "run_id": run_id,
+        "at": stamp,
+        "success": success,
+        "windows": [item.identity for item in due],
+    }
     return state
 
 
@@ -195,7 +210,7 @@ def _pid_alive(pid: int) -> bool:
 def session_lock(root: Path, harness: str, stale_seconds: int = 600, now: datetime | None = None) -> Iterator[Path]:
     root.mkdir(parents=True, exist_ok=True)
     lock_path = root / "session.lock.json"
-    moment = now or datetime.now(timezone.utc)
+    moment = now or datetime.now(UTC)
     if lock_path.exists():
         stale = True
         try:
@@ -203,16 +218,14 @@ def session_lock(root: Path, harness: str, stale_seconds: int = 600, now: dateti
 
             data = json.loads(lock_path.read_text(encoding="utf-8-sig"))
             acquired = datetime.fromisoformat(str(data.get("acquired_at", "")).replace("Z", "+00:00"))
-            age = (moment.astimezone(timezone.utc) - acquired.astimezone(timezone.utc)).total_seconds()
+            age = (moment.astimezone(UTC) - acquired.astimezone(UTC)).total_seconds()
             stale = age > stale_seconds or not _pid_alive(int(data.get("pid", 0)))
         except Exception:
             stale = True
         if stale:
-            try:
+            with suppress(OSError):
                 lock_path.unlink()
-            except OSError:
-                pass
-    payload = f'{{"pid": {os.getpid()}, "harness": "{harness}", "acquired_at": "{moment.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")}"}}\n'
+    payload = f'{{"pid": {os.getpid()}, "harness": "{harness}", "acquired_at": "{moment.astimezone(UTC).isoformat().replace("+00:00", "Z")}"}}\n'
     try:
         fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError as exc:
@@ -222,10 +235,8 @@ def session_lock(root: Path, harness: str, stale_seconds: int = 600, now: dateti
         os.close(fd)
         yield lock_path
     finally:
-        try:
+        with suppress(OSError):
             os.unlink(str(lock_path))
-        except OSError:
-            pass
         if sys.platform == "win32":
             time.sleep(0)
 
@@ -250,7 +261,7 @@ def run_due_check(
         due = due_windows(now, normalized, state)
         if not due:
             return {"ran": False, "reason": "already-completed", "windows": []}
-        run_id = f"run-{now.astimezone(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{os.getpid()}"
+        run_id = f"run-{now.astimezone(UTC).strftime('%Y%m%dT%H%M%SZ')}-{os.getpid()}"
         try:
             summary = check()
         except Exception as exc:
