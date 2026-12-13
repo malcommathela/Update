@@ -1,0 +1,92 @@
+# Update
+
+Cross-harness, local-first software maintenance tracking for a developer machine. Update discovers what you have installed, checks authoritative upstream releases, explains what is outdated and why, and - only when you explicitly approve - applies updates through your existing package managers, verifies the result, and records everything.
+
+No daemon, no cloud service, no database, no custom agent runtime. Checks run inside active agent sessions (OpenCode, Claude Code, Codex, Gemini CLI, GitHub Copilot, Cursor) during three configurable daily windows. Discovery is read-only by default. Your real inventory lives in a private local workspace outside this repository.
+
+## Install
+
+```bash
+pip install .
+python -m update init
+python -m update doctor
+```
+
+Requires Python >= 3.11. The core uses only the standard library.
+
+## Quick start
+
+```bash
+python -m update scan --root ~/Projects          # discover installed tools + git repositories
+python -m update deps ~/Projects/my-app          # dependency graph for one project (read-only)
+python -m update check --project ~/Projects/my-app
+python -m update plan                            # recommendations, risks, blocked reasons
+python -m update report
+python -m update update npm:demo                 # dry-run plan only
+python -m update update npm:demo --approve --execute
+python -m update update npm:demo --approve --approve-major --execute   # major versions
+```
+
+## How it works
+
+1. **Discovery** (`update scan`): parses npm/pnpm/yarn global installs, pip/uv lists, Poetry project output, `cargo install --list`, Go binary build info, Homebrew, dpkg, Docker containers, Python/Node environments and git repositories under given roots. Anything unreliable enters via `update register` / `update import-inventory` with explicit `inferred` confidence.
+2. **Release intelligence** (`update check`/`releases`): GitHub Releases/tags, npm registry, PyPI, crates.io and the Go module proxy are fetched and stored once in Release History. OSV advisories are attached only when authoritative. Offline and rate-limited runs keep prior history.
+3. **Dependency analysis** (`update deps`): npm manifests + `package-lock.json`/`yarn.lock`, Python `pyproject.toml`/`requirements.txt` + `uv.lock`/`poetry.lock`/`Pipfile.lock`, Cargo + `Cargo.lock`, Go `go.mod`. Declared ranges and resolved versions stay separate; mismatches are reported. Project files are never modified.
+4. **Scheduling**: three windows per day (default 09:00, 13:00, 18:00 in your local timezone, configurable via `update config`). On session start, due or overdue windows run once; during long sessions, tool observations re-check whether a window became due. No active session means no check - `AGENTS.md` cannot wake an inactive harness.
+5. **Evaluation**: verifies observed versions against stored releases, advisories, pins and lockfile ranges; classifies patch/minor/major risk. Never picks the lexical maximum version.
+6. **Safe execution**: dry-run by default. Applying requires `--approve` (and `--approve-major` for majors), refuses dirty git worktrees, uses a reversible branch for project updates, verifies the actually installed version afterwards, optionally runs your configured test command, and appends a Maintenance History event for every outcome. Inventory changes only after verification.
+7. **Reporting**: deduplicated findings persist until acknowledged and surface at the next session start. `update report` shows discovered, recommended, approved, attempted, verified and blocked states.
+
+## Local workspace
+
+`update init` creates a private workspace (default `~/.update/workspace`, override with `--workspace` or `UPDATE_WORKSPACE`) containing:
+
+- `records/inventory.json` - Software Inventory
+- `records/releases.json` - Release History
+- `records/maintenance.jsonl` - append-only Maintenance History
+- `state/state.json`, `state/config.json` - windows, findings, settings
+- `catalogs/` - generated indexes (do not edit by hand)
+
+The store refuses to place the workspace inside a clone of this repo (override with `UPDATE_ALLOW_INREPO=1` for tests). Back up with `python -m update backup <dir>`, which writes a manifest with SHA-256 hashes. If a JSON file is ever corrupt, a `*.corrupt-*` copy is preserved and the error is reported instead of silently overwriting data.
+
+## Harness integration
+
+```bash
+python -m update harness install opencode --project .
+python -m update harness install claude --project .
+python -m update harness list
+python -m update harness uninstall claude --project .
+```
+
+See [docs/harness-matrix.md](docs/harness-matrix.md) for per-harness capabilities, tested versions and limitations. OpenCode and Claude Code adapters are contract-tested; Codex, Gemini, Copilot and Cursor adapters are generated from official docs and marked experimental until binary-tested.
+
+## Supported ecosystems
+
+| Area | Supported | Notes |
+|---|---|---|
+| Installed discovery | npm, pnpm, yarn global dir, pip, uv, cargo install, Go binaries (`go version -m`), Homebrew, dpkg, Docker, git repositories | Poetry has no machine-global list; unsupported sources are reported, never guessed |
+| Release sources | GitHub Releases + tags, npm registry, PyPI, crates.io, Go proxy, OSV advisories | Credentials: none required; GitHub unauthenticated rate limits apply (failures are reported, history preserved) |
+| Project deps | npm (incl. workspaces), Python (pyproject/requirements/uv.lock/poetry.lock/Pipfile.lock), Cargo (incl. workspace members), Go modules | `pnpm-lock.yaml` resolution is unsupported; declared ranges are still reported |
+
+## Commands
+
+`init`, `doctor`, `scan`, `register`, `import-inventory`, `releases`, `deps`, `check`, `plan`, `update`, `report`, `acknowledge`, `backup`, `session-start`, `observe`, `config`, `harness list|install|uninstall`. Run `python -m update <command> --help`.
+
+## Development
+
+```bash
+python -m unittest discover -s tests
+python _tools/links.py
+ruff check update tests _tools
+ruff format --check update tests _tools
+mypy update
+```
+
+Architecture, ICM contracts and the System Map live in [CONTEXT.md](CONTEXT.md), [_shared/architecture.md](_shared/architecture.md) and [map/AGENTS.md](map/AGENTS.md). Security review: [docs/security-review.md](docs/security-review.md).
+
+## Limitations
+
+- Checks happen only during active sessions unless you separately enable a supported background integration (none is required or bundled).
+- Discovery cannot be complete for every machine; uncertain attribution is labelled `inferred`/`unknown`.
+- Advisory data comes from OSV; absence of data is reported as unknown, never as "safe".
+- Updates always go through your existing package managers; the tool invents no install mechanism of its own.
