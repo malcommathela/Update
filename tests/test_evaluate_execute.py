@@ -1,0 +1,142 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from update import records as rec
+from update.discovery import DiscoveryCommandError
+from update.evaluate import evaluate_component, evaluate_all
+from update.execute import Executor
+from update.store import Store
+
+
+def component(version: str = "1.2.3") -> dict:
+    return rec.make_inventory(ecosystem="npm", name="demo", observed_version=version)
+
+
+def release(version: str, *, yanked: bool = False, prerelease: bool = False) -> dict:
+    return rec.make_release(
+        component_id="npm:demo",
+        source_kind="npm-registry",
+        source_id="demo",
+        version_original=version,
+        channel="prerelease" if prerelease else "stable",
+        is_prerelease=prerelease,
+        yanked=yanked,
+    )
+
+
+class EvaluateTests(unittest.TestCase):
+    def test_patch_minor_major_and_uptodate(self) -> None:
+        comp = component()
+        patch = evaluate_component(comp, [release("1.2.4")])
+        self.assertEqual(patch["status"], "recommended")
+        self.assertEqual(patch["risk"], "patch")
+        major = evaluate_component(comp, [release("2.0.0")])
+        self.assertEqual(major["status"], "blocked")
+        self.assertTrue(major["requires_major_approval"])
+        current = evaluate_component(comp, [release("1.2.3")])
+        self.assertEqual(current["status"], "up-to-date")
+        yanked = evaluate_component(comp, [release("1.3.0", yanked=True), release("1.2.3")])
+        self.assertTrue(any("yanked" in item for item in yanked["uncertainty"]))
+
+    def test_pin_and_declared_range_block(self) -> None:
+        comp = component()
+        pinned = evaluate_component(comp, [release("1.2.4")], pinned=True)
+        self.assertEqual(pinned["status"], "blocked")
+        ranged = evaluate_component(comp, [release("2.0.0")], declared_range="^1.0.0", allow_major=True)
+        self.assertEqual(ranged["status"], "blocked")
+        self.assertTrue(any("does not satisfy" in item for item in ranged["blocked_reasons"]))
+
+    def test_prerelease_not_recommended_for_stable_component(self) -> None:
+        finding = evaluate_component(component(), [release("2.0.0-rc.1", prerelease=True)])
+        self.assertNotEqual(finding["status"], "recommended")
+
+
+class ExecuteTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = Store(Path(self.temp.name) / "ws")
+        self.store.ensure_init()
+        self.store.upsert_inventory([component()])
+        self.store.add_releases([release("1.2.4"), release("2.0.0")])
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def fake_runner(self, commands: list[list[str]], *, fail_apply: bool = False) -> object:
+        def runner(argv: list[str], **kwargs: object) -> str:
+            commands.append(list(argv))
+            if fail_apply and argv[:2] == ["npm", "install"]:
+                raise DiscoveryCommandError(list(argv), "simulated install failure", 1)
+            return ""
+
+        return runner
+
+    def test_no_approval_denied_and_recorded(self) -> None:
+        commands: list[list[str]] = []
+        executor = Executor(self.store, runner=self.fake_runner(commands), verifier=lambda c, t, p: t)
+        result = executor.apply("npm:demo", "1.2.4", approval=None, dry_run=False)
+        self.assertEqual(result["status"], "denied")
+        self.assertEqual(self.store.load_inventory()["npm:demo"]["observed_version"], "1.2.3")
+        self.assertEqual(self.store.load_maintenance()[-1]["outcome"], "denied")
+        self.assertEqual(commands, [])
+
+    def test_dry_run_default_changes_nothing(self) -> None:
+        executor = Executor(self.store, runner=self.fake_runner([]), verifier=lambda c, t, p: t)
+        result = executor.apply("npm:demo", "1.2.4", approval={"explicit": True}, dry_run=True)
+        self.assertEqual(result["status"], "planned")
+        self.assertEqual(self.store.load_inventory()["npm:demo"]["observed_version"], "1.2.3")
+
+    def test_major_requires_explicit_major_approval(self) -> None:
+        executor = Executor(self.store, runner=self.fake_runner([]), verifier=lambda c, t, p: t)
+        denied = executor.apply("npm:demo", "2.0.0", approval={"explicit": True}, approved_major=False, dry_run=False)
+        self.assertEqual(denied["status"], "denied")
+        allowed_commands: list[list[str]] = []
+        allowed = Executor(self.store, runner=self.fake_runner(allowed_commands), verifier=lambda c, t, p: t)
+        result = allowed.apply("npm:demo", "2.0.0", approval={"explicit": True}, approved_major=True, dry_run=False)
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(self.store.load_inventory()["npm:demo"]["observed_version"], "2.0.0")
+
+    def test_failed_apply_keeps_inventory_and_records_failure(self) -> None:
+        executor = Executor(self.store, runner=self.fake_runner([], fail_apply=True), verifier=lambda c, t, p: t)
+        result = executor.apply("npm:demo", "1.2.4", approval={"explicit": True}, dry_run=False)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(self.store.load_inventory()["npm:demo"]["observed_version"], "1.2.3")
+        outcomes = [item["outcome"] for item in self.store.load_maintenance()]
+        self.assertIn("failed", outcomes)
+
+    def test_dirty_worktree_blocks_project_update(self) -> None:
+        project = Path(self.temp.name) / "project"
+        project.mkdir()
+
+        def runner(argv: list[str], **kwargs: object) -> str:
+            if "status" in argv:
+                return " M file.txt\n"
+            return ""
+
+        executor = Executor(self.store, runner=runner, verifier=lambda c, t, p: t)
+        result = executor.apply("npm:demo", "1.2.4", approval={"explicit": True}, dry_run=False, project_root=project)
+        self.assertEqual(result["status"], "denied")
+        self.assertIn("dirty", result["reason"])
+
+    def test_failed_tests_after_apply_is_partial_and_inventory_not_advanced(self) -> None:
+        def runner(argv: list[str], **kwargs: object) -> str:
+            if argv and argv[0] == "run-tests":
+                raise DiscoveryCommandError(list(argv), "tests failed", 1)
+            return ""
+
+        executor = Executor(self.store, runner=runner, verifier=lambda c, t, p: t)
+        result = executor.apply("npm:demo", "1.2.4", approval={"explicit": True}, dry_run=False, test_command=["run-tests"])
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(self.store.load_inventory()["npm:demo"]["observed_version"], "1.2.3")
+        self.assertEqual(self.store.load_maintenance()[-1]["outcome"], "partial")
+
+    def test_evaluate_all_groups(self) -> None:
+        other = rec.make_inventory(ecosystem="npm", name="other", observed_version="1.0.0")
+        self.store.upsert_inventory([other])
+        findings = evaluate_all(self.store.load_inventory(), self.store.releases_by_component())
+        self.assertEqual(len(findings), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

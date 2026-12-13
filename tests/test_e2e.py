@@ -1,0 +1,111 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from update import records as rec
+from update.cli import main, run_check_pipeline
+from update.execute import Executor
+from update.notify import build_report, render_report
+from update.store import Store
+
+
+def npm_transport(url: str, headers: dict, data: bytes | None) -> tuple[int, dict, bytes]:
+    if url.startswith("https://registry.npmjs.org"):
+        payload = {"versions": {"1.2.3": {}, "1.2.4": {}}, "time": {"1.2.3": "2026-01-01", "1.2.4": "2026-02-01"}, "dist-tags": {"latest": "1.2.4"}}
+        return 200, {}, json.dumps(payload).encode("utf-8")
+    if url.startswith("https://api.osv.dev"):
+        return 200, {}, b"{}"
+    return 404, {}, b"{}"
+
+
+class EndToEndTests(unittest.TestCase):
+    def test_discover_release_evaluate_approve_update_verify_history(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store = Store(root / "ws")
+            store.ensure_init()
+            discovered = rec.make_inventory(ecosystem="npm", name="demo", observed_version="1.2.3", confidence="verified", evidence={"method": "npm-list"})
+            store.upsert_inventory([discovered])
+            summary = run_check_pipeline(store, transport=npm_transport)
+            self.assertEqual(summary["releases_added"], 2)
+            self.assertEqual(len(summary["recommended"]), 1)
+            self.assertEqual(summary["recommended"][0]["candidate_version"], "1.2.4")
+            report_text = render_report(build_report(store), "text")
+            self.assertIn("demo", report_text)
+            commands: list[list[str]] = []
+
+            def runner(argv: list[str], **kwargs: object) -> str:
+                commands.append(list(argv))
+                return ""
+
+            executor = Executor(store, runner=runner, verifier=lambda component, target, project: target)
+            result = executor.apply("npm:demo", "1.2.4", approval={"explicit": True}, dry_run=False)
+            self.assertEqual(result["status"], "succeeded")
+            self.assertEqual(commands[-1], ["npm", "install", "-g", "demo@1.2.4"])
+            self.assertEqual(store.load_inventory()["npm:demo"]["observed_version"], "1.2.4")
+            outcomes = [item["outcome"] for item in store.load_maintenance()]
+            self.assertIn("succeeded", outcomes)
+            self.assertIn("started", outcomes)
+
+    def test_rate_limited_check_preserves_prior_release_history(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = Store(Path(temp) / "ws")
+            store.ensure_init()
+            store.upsert_inventory([rec.make_inventory(ecosystem="npm", name="demo", observed_version="1.0.0")])
+            summary = run_check_pipeline(store, transport=npm_transport)
+            self.assertEqual(summary["releases_added"], 2)
+            before = store.load_releases()
+
+            def limited(url: str, headers: dict, data: bytes | None) -> tuple[int, dict, bytes]:
+                return 429, {"retry-after": "30"}, b"{}"
+
+            second = run_check_pipeline(store, transport=limited)
+            self.assertEqual(len(second["failures"]), 1)
+            self.assertEqual(second["failures"][0]["kind"], "rate-limited")
+            self.assertEqual(store.load_releases(), before)
+
+    def test_offline_check_uses_stored_releases_only(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = Store(Path(temp) / "ws")
+            store.ensure_init()
+            store.upsert_inventory([rec.make_inventory(ecosystem="npm", name="demo", observed_version="1.2.3")])
+            run_check_pipeline(store, transport=npm_transport)
+
+            def forbidden(url: str, headers: dict, data: bytes | None) -> tuple[int, dict, bytes]:
+                raise AssertionError("network must not be called offline")
+
+            summary = run_check_pipeline(store, transport=forbidden, offline=True)
+            self.assertEqual(summary["failures"], [])
+            self.assertEqual(len(summary["recommended"]), 1)
+
+    def test_window_outcome_save_preserves_findings_persisted_by_check(self) -> None:
+        from update.cli import _save_window_outcome
+        from update.notify import pending_findings, persist_findings
+
+        with tempfile.TemporaryDirectory() as temp:
+            store = Store(Path(temp) / "ws")
+            store.ensure_init()
+            finding = {"component_id": "npm:demo", "name": "demo", "status": "recommended", "current_version": "1.0.0", "candidate_version": "1.1.0", "risk": "minor", "advisories": []}
+            stale_snapshot = store.load_state()
+            with store.locked_state() as state:
+                persist_findings(state, [finding])
+            _save_window_outcome(store, stale_snapshot | {"windows": {"2026-01-01|09:00": {"status": "completed", "run_id": "r"}}, "last_check": {"run_id": "r"}})
+            self.assertEqual(len(pending_findings(store.load_state())), 1)
+            self.assertEqual(store.load_state()["windows"]["2026-01-01|09:00"]["run_id"], "r")
+
+    def test_cli_init_register_report_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            workspace = str(Path(temp) / "ws")
+            self.assertEqual(main(["--workspace", workspace, "init"]), 0)
+            self.assertEqual(
+                main(["--workspace", workspace, "register", "--ecosystem", "npm", "--name", "demo", "--version", "1.0.0", "--source-kind", "npm-registry", "--source-id", "demo"]),
+                0,
+            )
+            self.assertEqual(main(["--workspace", workspace, "report"]), 0)
+            self.assertEqual(main(["--workspace", workspace, "session-start", "--harness", "gemini", "--format", "gemini"]), 0)
+            self.assertEqual(main(["--workspace", workspace, "observe", "--harness", "claude", "--tool", "Bash", "--payload", "{}"]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
