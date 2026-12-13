@@ -705,7 +705,7 @@ def analyze_project(root: Path) -> dict[str, Any]:
     cargo_toml = root / "Cargo.toml"
     if cargo_toml.is_file():
         manifests.append("Cargo.toml")
-        declared, members, errs = parse_cargo_toml(cargo_toml)
+        declared, cargo_members, errs = parse_cargo_toml(cargo_toml)
         add_errors(errs)
         resolved = {}
         if (root / "Cargo.lock").is_file():
@@ -715,17 +715,17 @@ def analyze_project(root: Path) -> dict[str, Any]:
         else:
             unsupported.append("cargo: no Cargo.lock found; transitive resolution unavailable")
         nodes.extend(_merge_declared_resolved(declared, resolved, "cargo"))
-        for member in members:
-            member_toml = root / member / "Cargo.toml"
-            if "*" in member:
-                for candidate in sorted(root.glob(member.replace("/*", "/*/Cargo.toml"))):
+        for cargo_member in cargo_members:
+            member_toml = root / cargo_member / "Cargo.toml"
+            if "*" in cargo_member:
+                for candidate in sorted(root.glob(cargo_member.replace("/*", "/*/Cargo.toml"))):
                     manifests.append(str(candidate.relative_to(root)))
-                    member_declared, _nested, errs = parse_cargo_toml(candidate)
+                    member_declared, _cargo_nested, errs = parse_cargo_toml(candidate)
                     add_errors(errs)
                     nodes.extend(_merge_declared_resolved(member_declared, resolved, "cargo"))
             elif member_toml.is_file():
                 manifests.append(str(member_toml.relative_to(root)))
-                member_declared, _nested, errs = parse_cargo_toml(member_toml)
+                member_declared, _cargo_nested, errs = parse_cargo_toml(member_toml)
                 add_errors(errs)
                 nodes.extend(_merge_declared_resolved(member_declared, resolved, "cargo"))
 

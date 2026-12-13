@@ -14,7 +14,7 @@ from update import records as rec
 from update.deps import analyze_project
 from update.evaluate import evaluate_all
 from update.execute import Executor, build_apply_command
-from update.notify import acknowledge_findings, build_report, persist_findings, render_report
+from update.notify import acknowledge_findings, build_report, notify_lines, persist_findings, render_report
 from update.releases import (
     OfflineError,
     RateLimitedError,
@@ -327,7 +327,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             "binary": shutil.which(binary),
             "capability_status": harness_mod.CAPABILITIES[name]["status"],
         }
-    data = {
+    data: dict[str, Any] = {
         "version": __version__,
         "python": sys.version.split()[0],
         "workspace": str(store.root),
@@ -598,7 +598,7 @@ def _cmd_observe(args: argparse.Namespace) -> int:
         _session_start(store, args.harness, offline=args.offline)
         check_ran = True
     if args.format in ("gemini", "cursor"):
-        lines = harness_mod.notify_lines(store.load_state()) if check_ran else []
+        lines = notify_lines(store.load_state()) if check_ran else []
         print(harness_mod.format_harness_output(args.harness, args.format, lines) if lines else "{}")
     return 0
 

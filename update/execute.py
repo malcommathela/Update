@@ -111,9 +111,11 @@ class Executor:
         self.store = store
         self.runner = runner
         if verifier is None:
-            self.verifier = lambda component, target, project_root: default_verifier(
-                component, target, project_root, runner=runner
-            )
+
+            def _default(component: dict[str, Any], target: str, project_root: Path | None) -> str | None:
+                return default_verifier(component, target, project_root, runner=runner)
+
+            self.verifier: Verifier = _default
         else:
             self.verifier = verifier
 
