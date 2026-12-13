@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "rel:npm-registry:demo@1.2.4:stable",
+  "component_id": "npm:demo",
+  "source_kind": "npm-registry",
+  "source_id": "demo",
+  "version_original": "1.2.4",
+  "channel": "stable",
+  "is_prerelease": false,
+  "yanked": false,
+  "published_at": "2026-02-01T00:00:00Z",
+  "discovered_at": "2026-02-02T00:00:00Z",
+  "evidence": { "method": "npm-registry", "dist_tags": ["latest"] },
+  "changelog_url": null,
+  "advisories": [],
+  "compatibility_observations": []
+}

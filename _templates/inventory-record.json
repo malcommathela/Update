@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "npm:demo",
+  "kind": "installed-tool",
+  "ecosystem": "npm",
+  "name": "demo",
+  "observed_version": "1.2.3",
+  "confidence": "verified",
+  "tracking_state": "tracked",
+  "source": { "kind": "npm-registry", "id": "demo" },
+  "evidence": { "method": "npm-list" },
+  "dependencies": [],
+  "environment": null,
+  "first_observed": "2026-01-01T00:00:00Z",
+  "last_observed": "2026-01-01T00:00:00Z",
+  "observation_count": 1
+}

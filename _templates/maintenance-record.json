@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "mnt_demo000000000000",
+  "component_id": "npm:demo",
+  "action": "update",
+  "outcome": "succeeded",
+  "occurred_at": "2026-02-02T00:00:00Z",
+  "old_version": "1.2.3",
+  "target_version": "1.2.4",
+  "reason": "approved update applied and verified",
+  "release_ref": "rel:npm-registry:demo@1.2.4:stable",
+  "approval": { "explicit": true, "approved_by": "cli-flag" },
+  "affected_files": [],
+  "tests": [],
+  "verification": { "observed_version": "1.2.4" },
+  "rollback": { "previous_version": "1.2.3" }
+}
