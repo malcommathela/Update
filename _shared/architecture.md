@@ -27,8 +27,8 @@ flowchart LR
 | Versions | `update/versions.py` | Preserve original strings; normalized compare; SemVer/prerelease rules; range `satisfies()` |
 | Records | `update/records.py` | The three canonical record shapes, stable ids, validation, secret redaction |
 | Store | `update/store.py` | Private local workspace IO: atomic writes, file lock, dedup, append-only maintenance, backup, catalogs |
-| Discovery | `update/discovery.py` | Read-only parsers and argv runners for npm/pnpm/yarn/pip/uv/cargo/go/brew/dpkg/docker/git + explicit registration |
-| Releases | `update/releases.py` | Authoritative adapters: GitHub Releases/tags, npm, PyPI, crates.io, Go proxy; OSV advisories; offline/rate-limit handling |
+| Discovery | `update/discovery.py` | Read-only parsers and argv runners for npm/pnpm/yarn/pip/uv/cargo/go/brew/dpkg/docker/winget/scoop/git + explicit registration |
+| Releases | `update/releases.py` | Authoritative adapters: GitHub Releases/tags, npm, PyPI, crates.io, Go proxy, winget-pkgs, Scoop bucket manifests; OSV advisories; offline/rate-limit handling |
 | Dependencies | `update/deps.py` | Manifest/lockfile graphs for npm, Python, Cargo, Go; mismatch reporting; never writes |
 | Schedule | `update/schedule.py` | Three daily windows per local timezone, DST-safe due logic, backoff, session lock |
 | Evaluate | `update/evaluate.py` | Candidate selection and risk classification against pins/ranges/lockfiles; never lexical-max |
