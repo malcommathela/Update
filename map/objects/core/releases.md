@@ -8,7 +8,7 @@ entity: update/releases.py
 
 # Releases
 
-Authoritative upstream release adapters: GitHub Releases/tags, npm registry, PyPI, crates.io, Go proxy, plus OSV advisories. Registry identity and GitHub identity are distinct sources.
+Authoritative upstream release adapters: GitHub Releases/tags, npm registry, PyPI, crates.io, Go proxy, winget-pkgs version directories, Scoop bucket manifests, plus OSV advisories. Registry identity and GitHub identity are distinct sources.
 
 ## Why this shape
 
@@ -18,10 +18,11 @@ Only the registry that served the installed package can say what versions exist;
 
 - Transport injection: `fetch_json` handles pagination callers, 429 rate limits with `Retry-After`, 5xx retries, offline refusal.
 - Adapters return `make_release` records with source evidence; drafts excluded; tags only as fallback when no releases exist, with `published_at: null`.
+- WinGet adapter lists version directories under `manifests/<initial>/<PackageIdentifier segments>` in microsoft/winget-pkgs via the GitHub Contents API; Scoop adapter reads the bucket manifest (`bucket/<app>.json`) from a GitHub-hosted bucket repo. Non-GitHub Scoop buckets raise `UnsupportedSourceError`.
 - `fetch_component_releases` resolves explicit source first, then ecosystem defaults, else `UnsupportedSourceError`.
 - `osv_advisories` returns ids plus an error note; never invents vulnerability status.
 
-Citations: `update/releases.py:139` github_releases, `update/releases.py:211` npm_package (plus pypi/crates/go adapters in the same file), `update/releases.py:390` fetch_component_releases, `update/releases.py:362` osv_advisories
+Citations: `update/releases.py:140` github_releases, `update/releases.py:212` npm_package (plus pypi/crates/go/winget/scoop adapters in the same file), `update/releases.py:497` fetch_component_releases, `update/releases.py:469` osv_advisories
 
 ## Connected to
 

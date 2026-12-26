@@ -67,8 +67,9 @@ See [docs/harness-matrix.md](docs/harness-matrix.md) for per-harness capabilitie
 
 | Area | Supported | Notes |
 |---|---|---|
-| Installed discovery | npm, pnpm, yarn global dir, pip, uv, cargo install, Go binaries (`go version -m`), Homebrew, dpkg, Docker, git repositories | Poetry has no machine-global list; unsupported sources are reported, never guessed |
-| Release sources | GitHub Releases + tags, npm registry, PyPI, crates.io, Go proxy, OSV advisories | Credentials: none required; GitHub unauthenticated rate limits apply (failures are reported, history preserved) |
+| Installed discovery | npm, pnpm, yarn global dir, pip, uv, cargo install, Go binaries (`go version -m`), Homebrew, dpkg, Docker, WinGet (export JSON), Scoop (export JSON), git repositories | Poetry has no machine-global list; unsupported sources are reported, never guessed |
+| Release sources | GitHub Releases + tags, npm registry, PyPI, crates.io, Go proxy, winget-pkgs version directories, Scoop bucket manifests (GitHub-hosted buckets), OSV advisories | Credentials: none required; GitHub unauthenticated rate limits apply (failures are reported, history preserved) |
+| Windows package managers | WinGet and Scoop installed discovery, candidate resolution, version-specific approved updates, re-export verification | WinGet candidates resolve only for packages from the `winget` source (via microsoft/winget-pkgs, applied with `--source winget`); other sources (e.g. msstore) are discovery-only. Scoop candidates resolve only for GitHub-hosted buckets; custom/non-GitHub buckets are discovery-only. Scoop global scope is preserved (`--global`). Inventory advances only when the post-update export shows the target version from the same source/bucket/scope |
 | Project deps | npm (incl. workspaces), Python (pyproject/requirements/uv.lock/poetry.lock/Pipfile.lock), Cargo (incl. workspace members), Go modules | `pnpm-lock.yaml` resolution is unsupported; declared ranges are still reported |
 
 ## Commands
@@ -93,3 +94,4 @@ Architecture, ICM contracts and the System Map live in [CONTEXT.md](CONTEXT.md),
 - Discovery cannot be complete for every machine; uncertain attribution is labelled `inferred`/`unknown`.
 - Advisory data comes from OSV; absence of data is reported as unknown, never as "safe".
 - Updates always go through your existing package managers; the tool invents no install mechanism of its own.
+- WinGet packages not from the `winget` source and Scoop apps from non-GitHub buckets are discovered but have no authoritative candidate source — they are reported as unsupported for checking/updating, never guessed.

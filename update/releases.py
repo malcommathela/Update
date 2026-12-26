@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import time
 import urllib.error
@@ -356,6 +357,112 @@ def go_module(
     return records
 
 
+def winget_package(
+    package_id: str,
+    component_id: str,
+    *,
+    transport: Transport = urllib_transport,
+    offline: bool = False,
+    sleep: Callable[[float], None] = time.sleep,
+) -> list[dict[str, Any]]:
+    segments = [part for part in str(package_id).split(".") if part]
+    if len(segments) < 2:
+        raise UnsupportedSourceError(f"WinGet package identifier must contain at least two segments: {package_id}")
+    path = "/".join(urllib.parse.quote(part, safe="") for part in [segments[0][0].lower(), *segments])
+    data = fetch_json(
+        f"https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/{path}",
+        transport=transport,
+        offline=offline,
+        sleep=sleep,
+    )
+    if not isinstance(data, list):
+        raise ReleaseSourceError("winget-pkgs contents response was not a list")
+    records: list[dict[str, Any]] = []
+    for item in data:
+        if not isinstance(item, dict) or item.get("type") != "dir":
+            continue
+        version = str(item.get("name") or "").strip()
+        if not version or version.startswith("."):
+            continue
+        if not (version[0].isdigit() or (version[0] in ("v", "V") and len(version) > 1 and version[1].isdigit())):
+            continue
+        records.append(
+            rec.make_release(
+                component_id=component_id,
+                source_kind="winget-pkgs",
+                source_id=package_id,
+                version_original=version,
+                channel=channel_of(version),
+                is_prerelease=channel_of(version) == "prerelease",
+                published_at=None,
+                evidence={"method": "winget-pkgs-contents", "manifest_path": f"manifests/{path}/{version}"},
+            )
+        )
+    return records
+
+
+def _scoop_github_owner_repo(source_id: str) -> tuple[str, str] | None:
+    text = str(source_id).strip()
+    if "://" in text:
+        parts = urllib.parse.urlsplit(text)
+        if (parts.hostname or "").lower() != "github.com":
+            return None
+        segments = [segment for segment in parts.path.split("/") if segment]
+    else:
+        segments = [segment for segment in text.split("/") if segment]
+    if len(segments) != 2:
+        return None
+    owner, repo = segments
+    return owner.lower(), repo.removesuffix(".git").lower()
+
+
+def scoop_bucket_app(
+    source_id: str,
+    app_name: str,
+    component_id: str,
+    *,
+    transport: Transport = urllib_transport,
+    offline: bool = False,
+    sleep: Callable[[float], None] = time.sleep,
+) -> list[dict[str, Any]]:
+    parsed = _scoop_github_owner_repo(source_id)
+    if parsed is None:
+        raise UnsupportedSourceError(f"Scoop bucket source is not a GitHub repository: {source_id}")
+    owner, repo = parsed
+    manifest_name = f"{app_name}.json"
+    data = fetch_json(
+        f"https://api.github.com/repos/{owner}/{repo}/contents/bucket/{urllib.parse.quote(manifest_name, safe='')}",
+        transport=transport,
+        offline=offline,
+        sleep=sleep,
+    )
+    if not isinstance(data, dict) or data.get("encoding") != "base64" or not data.get("content"):
+        raise ReleaseSourceError("Scoop bucket manifest response is missing base64 content")
+    try:
+        manifest = json.loads(base64.b64decode(str(data["content"]), validate=False).decode("utf-8-sig"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ReleaseSourceError("Scoop bucket manifest is not valid JSON") from exc
+    if not isinstance(manifest, dict) or not str(manifest.get("version") or "").strip():
+        raise ReleaseSourceError("Scoop bucket manifest has no version")
+    version = str(manifest["version"]).strip()
+    return [
+        rec.make_release(
+            component_id=component_id,
+            source_kind="scoop-bucket",
+            source_id=f"{owner}/{repo}/bucket/{manifest_name}",
+            version_original=version,
+            channel=channel_of(version),
+            is_prerelease=channel_of(version) == "prerelease",
+            published_at=None,
+            evidence={
+                "method": "scoop-bucket-manifest",
+                "bucket_repo": f"{owner}/{repo}",
+                "manifest_path": f"bucket/{manifest_name}",
+            },
+        )
+    ]
+
+
 OSV_ECOSYSTEMS = {"npm": "npm", "pypi": "PyPI", "pip": "PyPI", "crates": "crates.io", "cargo": "crates.io", "go": "Go"}
 
 
@@ -408,6 +515,12 @@ def fetch_component_releases(
         return crates_package(str(source["id"]), component_id, transport=transport, offline=offline, sleep=sleep)
     if source and str(source.get("kind", "")).lower() in ("go-proxy", "go") and source.get("id"):
         return go_module(str(source["id"]), component_id, transport=transport, offline=offline)
+    if source and str(source.get("kind", "")).lower() in ("winget-pkgs", "winget") and source.get("id"):
+        return winget_package(str(source["id"]), component_id, transport=transport, offline=offline, sleep=sleep)
+    if source and str(source.get("kind", "")).lower() in ("scoop-bucket", "scoop") and source.get("id"):
+        return scoop_bucket_app(
+            str(source["id"]), name, component_id, transport=transport, offline=offline, sleep=sleep
+        )
     if ecosystem in ("npm", "node", "pnpm", "yarn"):
         return npm_package(name, component_id, transport=transport, offline=offline, sleep=sleep)
     if ecosystem in ("pypi", "python", "pip"):
@@ -416,6 +529,15 @@ def fetch_component_releases(
         return crates_package(name, component_id, transport=transport, offline=offline, sleep=sleep)
     if ecosystem == "go":
         return go_module(name, component_id, transport=transport, offline=offline)
+    if ecosystem == "winget":
+        evidence = component.get("evidence", {}) if isinstance(component.get("evidence"), dict) else {}
+        winget_source = str(evidence.get("winget_source") or "")
+        if winget_source and winget_source.lower() != "winget":
+            raise UnsupportedSourceError(
+                f"WinGet package {name} was discovered from source {winget_source!r}, not the winget source; "
+                "it is discovery-only"
+            )
+        return winget_package(name, component_id, transport=transport, offline=offline, sleep=sleep)
     raise UnsupportedSourceError(
         f"no authoritative release source known for ecosystem={ecosystem} name={name}; register an explicit source"
     )

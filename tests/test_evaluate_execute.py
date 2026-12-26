@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -186,6 +187,230 @@ class ExecuteTests(unittest.TestCase):
             self.assertIn(expected, result["reason"])
             self.assertEqual(commands, [])
             self.assertEqual(self.store.load_inventory()[f"npm:{name}"]["observed_version"], "1.2.3")
+
+    def test_winget_and_scoop_plan_commands_are_version_specific(self) -> None:
+        executor = Executor(self.store, runner=self.fake_runner([]), verifier=lambda c, t, p: t)
+        winget = rec.make_inventory(ecosystem="winget", name="Microsoft.VisualStudioCode", observed_version="1.100.0")
+        self.assertEqual(
+            executor.plan(winget, "1.101.0")["command"],
+            [
+                "winget",
+                "upgrade",
+                "--id",
+                "Microsoft.VisualStudioCode",
+                "--exact",
+                "--source",
+                "winget",
+                "--version",
+                "1.101.0",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+                "--disable-interactivity",
+            ],
+        )
+        scoop = rec.make_inventory(
+            ecosystem="scoop",
+            name="git",
+            observed_version="2.44.0",
+            evidence={"method": "scoop-export", "bucket": "main"},
+        )
+        self.assertEqual(executor.plan(scoop, "2.45.0")["command"], ["scoop", "install", "main/git@2.45.0"])
+        global_scoop = rec.make_inventory(
+            ecosystem="scoop",
+            name="git",
+            observed_version="2.44.0",
+            evidence={"method": "scoop-export", "bucket": "main", "global": True},
+        )
+        self.assertEqual(
+            executor.plan(global_scoop, "2.45.0")["command"],
+            ["scoop", "install", "--global", "main/git@2.45.0"],
+        )
+
+    def test_winget_update_verified_by_reexport_and_mismatch_is_partial(self) -> None:
+        winget = rec.make_inventory(ecosystem="winget", name="Microsoft.VisualStudioCode", observed_version="1.100.0")
+        other = rec.make_inventory(ecosystem="winget", name="Other.App", observed_version="1.0.0")
+        self.store.upsert_inventory([winget, other])
+        commands: list[list[str]] = []
+        install_kwargs: list[dict[str, object]] = []
+
+        def runner(argv: list[str], **kwargs: object) -> str:
+            commands.append(list(argv))
+            if argv[:2] == ["winget", "upgrade"]:
+                install_kwargs.append(dict(kwargs))
+            if argv[:2] == ["winget", "export"]:
+                packages = [
+                    {"PackageIdentifier": "Microsoft.VisualStudioCode", "Version": "1.101.0"},
+                    {"PackageIdentifier": "Other.App", "Version": "1.0.0"},
+                ]
+                payload = {"Sources": [{"SourceDetails": {"Name": "winget"}, "Packages": packages}]}
+                Path(argv[argv.index("-o") + 1]).write_text(json.dumps(payload), encoding="utf-8")
+            return ""
+
+        executor = Executor(self.store, runner=runner)
+        denied = executor.apply(str(winget["id"]), "1.101.0", approval=None, dry_run=False)
+        self.assertEqual(denied["status"], "denied")
+        self.assertEqual(commands, [])
+        result = executor.apply(str(winget["id"]), "1.101.0", approval={"explicit": True}, dry_run=False)
+        self.assertEqual(result["status"], "succeeded", result)
+        self.assertEqual(install_kwargs[0].get("timeout"), 600.0)
+        self.assertEqual(self.store.load_inventory()[str(winget["id"])]["observed_version"], "1.101.0")
+        partial = executor.apply(str(other["id"]), "1.1.0", approval={"explicit": True}, dry_run=False)
+        self.assertEqual(partial["status"], "partial")
+        self.assertEqual(self.store.load_inventory()[str(other["id"])]["observed_version"], "1.0.0")
+
+    def test_scoop_update_verified_by_export(self) -> None:
+        scoop = rec.make_inventory(
+            ecosystem="scoop",
+            name="git",
+            observed_version="2.44.0",
+            evidence={
+                "method": "scoop-export",
+                "bucket": "main",
+                "bucket_source": "https://github.com/ScoopInstaller/Main.git",
+            },
+        )
+        self.store.upsert_inventory([scoop])
+        commands: list[list[str]] = []
+
+        def runner(argv: list[str], **kwargs: object) -> str:
+            commands.append(list(argv))
+            if argv[:2] == ["scoop", "export"]:
+                return json.dumps(
+                    {
+                        "buckets": [{"Name": "main", "Source": "https://github.com/ScoopInstaller/Main.git"}],
+                        "apps": [{"Name": "git", "Version": "2.45.0", "Source": "main"}],
+                    }
+                )
+            return ""
+
+        executor = Executor(self.store, runner=runner)
+        result = executor.apply("scoop:git", "2.45.0", approval={"explicit": True}, dry_run=False)
+        self.assertEqual(result["status"], "succeeded", result)
+        self.assertIn(["scoop", "install", "main/git@2.45.0"], commands)
+        self.assertEqual(self.store.load_inventory()["scoop:git"]["observed_version"], "2.45.0")
+
+    def test_windows_source_eligibility_binding_and_unsafe_version_denied(self) -> None:
+        commands: list[list[str]] = []
+        executor = Executor(self.store, runner=self.fake_runner(commands), verifier=lambda c, t, p: t)
+
+        msstore = rec.make_inventory(
+            ecosystem="winget",
+            name="Example.App",
+            observed_version="1.0.0",
+            evidence={"method": "winget-export", "winget_source": "msstore", "package_identifier": "Example.App"},
+        )
+        self.store.upsert_inventory([msstore])
+        denied = executor.apply(str(msstore["id"]), "1.1.0", approval={"explicit": True}, dry_run=False)
+        self.assertEqual(denied["status"], "denied")
+        self.assertIn("discovery-only", denied["reason"])
+
+        non_github = rec.make_inventory(
+            ecosystem="scoop",
+            name="gltool",
+            observed_version="1.0.0",
+            source={"kind": "scoop-bucket", "id": "https://gitlab.com/example/bucket.git"},
+            evidence={
+                "method": "scoop-export",
+                "bucket": "custom",
+                "bucket_source": "https://gitlab.com/example/bucket.git",
+            },
+        )
+        self.store.upsert_inventory([non_github])
+        denied = executor.apply(str(non_github["id"]), "1.1.0", approval={"explicit": True}, dry_run=False)
+        self.assertEqual(denied["status"], "denied")
+        self.assertIn("GitHub-hosted", denied["reason"])
+
+        curl = rec.make_inventory(
+            ecosystem="scoop",
+            name="curl",
+            observed_version="0.9.0",
+            source={"kind": "scoop-bucket", "id": "https://github.com/ScoopInstaller/Main.git"},
+            evidence={
+                "method": "scoop-export",
+                "bucket": "main",
+                "bucket_source": "https://github.com/ScoopInstaller/Main.git",
+            },
+        )
+        self.store.upsert_inventory([curl])
+        self.store.add_releases(
+            [
+                rec.make_release(
+                    component_id=str(curl["id"]),
+                    source_kind="scoop-bucket",
+                    source_id="scoopinstaller/main/bucket/other.json",
+                    version_original="1.0.0",
+                    channel="stable",
+                )
+            ]
+        )
+        denied = executor.apply(str(curl["id"]), "1.0.0", approval={"explicit": True}, dry_run=False)
+        self.assertEqual(denied["status"], "denied")
+        self.assertIn("does not match", denied["reason"])
+
+        git = rec.make_inventory(
+            ecosystem="scoop",
+            name="git",
+            observed_version="2.44.0",
+            source={"kind": "scoop-bucket", "id": "https://github.com/ScoopInstaller/Main.git"},
+            evidence={
+                "method": "scoop-export",
+                "bucket": "main",
+                "bucket_source": "https://github.com/ScoopInstaller/Main.git",
+            },
+        )
+        self.store.upsert_inventory([git])
+        denied = executor.apply(str(git["id"]), "1.0&calc", approval={"explicit": True}, dry_run=False)
+        self.assertEqual(denied["status"], "denied")
+        self.assertIn("unsafe", denied["reason"])
+        self.assertEqual(commands, [])
+
+    def test_winget_and_scoop_verifiers_require_matching_subject(self) -> None:
+        winget = rec.make_inventory(
+            ecosystem="winget",
+            name="Microsoft.VisualStudioCode",
+            observed_version="1.100.0",
+            evidence={"method": "winget-export", "winget_source": "winget"},
+        )
+        scoop = rec.make_inventory(
+            ecosystem="scoop",
+            name="git",
+            observed_version="2.44.0",
+            evidence={
+                "method": "scoop-export",
+                "bucket": "main",
+                "bucket_source": "https://github.com/ScoopInstaller/Main.git",
+                "global": False,
+            },
+        )
+        self.store.upsert_inventory([winget, scoop])
+
+        def runner(argv: list[str], **kwargs: object) -> str:
+            if argv[:2] == ["winget", "export"]:
+                payload = {
+                    "Sources": [
+                        {
+                            "SourceDetails": {"Name": "msstore"},
+                            "Packages": [{"PackageIdentifier": "Microsoft.VisualStudioCode", "Version": "1.101.0"}],
+                        }
+                    ]
+                }
+                Path(argv[argv.index("-o") + 1]).write_text(json.dumps(payload), encoding="utf-8")
+            if argv[:2] == ["scoop", "export"]:
+                return json.dumps(
+                    {
+                        "buckets": [],
+                        "apps": [{"Name": "git", "Version": "2.45.0", "Source": "extras", "Info": ""}],
+                    }
+                )
+            return ""
+
+        executor = Executor(self.store, runner=runner)
+        winget_result = executor.apply(str(winget["id"]), "1.101.0", approval={"explicit": True}, dry_run=False)
+        self.assertEqual(winget_result["status"], "partial")
+        self.assertEqual(self.store.load_inventory()[str(winget["id"])]["observed_version"], "1.100.0")
+        scoop_result = executor.apply(str(scoop["id"]), "2.45.0", approval={"explicit": True}, dry_run=False)
+        self.assertEqual(scoop_result["status"], "partial")
+        self.assertEqual(self.store.load_inventory()[str(scoop["id"])]["observed_version"], "2.44.0")
 
     def test_evaluate_all_groups(self) -> None:
         other = rec.make_inventory(ecosystem="npm", name="other", observed_version="1.0.0")

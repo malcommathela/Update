@@ -16,12 +16,12 @@ Provenance beats guesses: each record carries its method and confidence, and uns
 
 ## Shape
 
-- Parsers: npm/pnpm JSON, pip/uv JSON, Poetry text, `cargo install --list`, Homebrew, dpkg, `go version -m`, Docker ps lines, yarn global dir.
+- Parsers: npm/pnpm JSON, pip/uv JSON, Poetry text, `cargo install --list`, Homebrew, dpkg, `go version -m`, Docker ps lines, yarn global dir, WinGet export JSON (`winget export --include-versions` to a temp file), Scoop export JSON (`scoop export`).
 - `discover_installed`: only runs managers present on PATH; failures and unsupported sources are returned, not raised.
 - `discover_repositories`: finds `.git` roots, records remote (credential-stripped), commit, branch, dirty flag.
 - `register_component`: explicit registration path at `inferred` confidence.
 
-Citations: `update/discovery.py:43` run_argv, `update/discovery.py:271` discover_installed, `update/discovery.py:408` discover_repositories
+Citations: `update/discovery.py:45` run_argv, `update/discovery.py:416` discover_installed, `update/discovery.py:562` discover_repositories
 
 ## Connected to
 

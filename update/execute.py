@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import Any
 
 from update import records as rec
-from update.discovery import DiscoveryCommandError, run_argv
+from update.discovery import DiscoveryCommandError, discover_scoop, discover_winget, run_argv
+from update.releases import _scoop_github_owner_repo
 from update.store import Store
 from update.versions import bump_kind, compare_versions, satisfies
 
@@ -45,6 +46,27 @@ def build_apply_command(
         return ["go", "install", f"{name}@{target}"]
     if ecosystem == "brew":
         return ["brew", "upgrade", name]
+    if ecosystem == "winget":
+        return [
+            "winget",
+            "upgrade",
+            "--id",
+            name,
+            "--exact",
+            "--source",
+            "winget",
+            "--version",
+            bare,
+            "--accept-package-agreements",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ]
+    if ecosystem == "scoop":
+        bucket = str(evidence.get("bucket") or "")
+        qualified = f"{bucket}/{name}" if bucket else name
+        if evidence.get("global") is True:
+            return ["scoop", "install", "--global", f"{qualified}@{bare}"]
+        return ["scoop", "install", f"{qualified}@{bare}"]
     return None
 
 
@@ -72,6 +94,44 @@ def default_verifier(
     ecosystem = str(component.get("ecosystem", "")).lower()
     name = str(component.get("name", ""))
     bare = _bare(target)
+    evidence = component.get("evidence", {}) if isinstance(component.get("evidence"), dict) else {}
+    raw_component_source = component.get("source")
+    component_source = raw_component_source if isinstance(raw_component_source, dict) else {}
+    if ecosystem == "winget":
+        try:
+            records = discover_winget(runner=runner)
+        except Exception:
+            return None
+        expected_source = str(evidence.get("winget_source") or "")
+        if not expected_source and str(component_source.get("kind") or "").lower() in ("winget-pkgs", "winget"):
+            expected_source = "winget"
+        for record in records:
+            if str(record.get("name", "")).lower() != name.lower():
+                continue
+            record_evidence = record.get("evidence", {}) if isinstance(record.get("evidence"), dict) else {}
+            if expected_source and str(record_evidence.get("winget_source") or "").lower() != expected_source.lower():
+                continue
+            observed = record.get("observed_version")
+            return str(observed) if observed else None
+        return None
+    if ecosystem == "scoop":
+        try:
+            records = discover_scoop(runner=runner)
+        except Exception:
+            return None
+        expected_bucket = str(evidence.get("bucket") or "")
+        expected_global = evidence.get("global") if isinstance(evidence.get("global"), bool) else None
+        for record in records:
+            if str(record.get("name", "")).lower() != name.lower():
+                continue
+            record_evidence = record.get("evidence", {}) if isinstance(record.get("evidence"), dict) else {}
+            if expected_bucket and str(record_evidence.get("bucket") or "") != expected_bucket:
+                continue
+            if expected_global is not None and record_evidence.get("global") is not expected_global:
+                continue
+            observed = record.get("observed_version")
+            return str(observed) if observed else None
+        return None
     command = build_verify_command(component)
     if ecosystem == "go":
         return target
@@ -107,9 +167,17 @@ def _slug(text: str) -> str:
 
 
 class Executor:
-    def __init__(self, store: Store, *, runner: Runner = run_argv, verifier: Verifier | None = None) -> None:
+    def __init__(
+        self,
+        store: Store,
+        *,
+        runner: Runner = run_argv,
+        verifier: Verifier | None = None,
+        install_timeout: float = 600.0,
+    ) -> None:
         self.store = store
         self.runner = runner
+        self.install_timeout = install_timeout
         if verifier is None:
 
             def _default(component: dict[str, Any], target: str, project_root: Path | None) -> str | None:
@@ -210,6 +278,38 @@ class Executor:
             denial_reasons.append("component is pinned by its project manifest; edit the manifest to change versions")
         elif declared_range and satisfies(bare_target, str(declared_range)) is False:
             denial_reasons.append(f"target {bare_target} does not satisfy declared range {declared_range}")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]*", bare_target):
+            denial_reasons.append("target version contains characters unsafe to pass to a package-manager launcher")
+        raw_component_source = component.get("source")
+        component_source = raw_component_source if isinstance(raw_component_source, dict) else {}
+        source_kind = str(component_source.get("kind") or "").lower()
+        if str(component.get("ecosystem", "")).lower() == "winget":
+            winget_source = str(evidence.get("winget_source") or "")
+            if winget_source and winget_source.lower() != "winget":
+                denial_reasons.append(
+                    f"package was discovered from source {winget_source!r}, not the winget source; discovery-only"
+                )
+            if source_kind and source_kind not in ("winget-pkgs", "winget"):
+                denial_reasons.append("component source is not the winget-pkgs source; discovery-only")
+            package_identifier = str(evidence.get("package_identifier") or component.get("name") or "")
+            if release is not None and (
+                str(release.get("source_kind") or "").lower() != "winget-pkgs"
+                or str(release.get("source_id") or "").lower() != package_identifier.lower()
+            ):
+                denial_reasons.append("stored release evidence does not match the current WinGet source")
+        if str(component.get("ecosystem", "")).lower() == "scoop":
+            candidate_source = str(component_source.get("id") or evidence.get("bucket_source") or "")
+            parsed_bucket = _scoop_github_owner_repo(candidate_source) if candidate_source else None
+            if parsed_bucket is None:
+                denial_reasons.append("Scoop component has no GitHub-hosted bucket source bound to it; discovery-only")
+            elif release is not None:
+                owner, repo = parsed_bucket
+                expected_source_id = f"{owner}/{repo}/bucket/{component.get('name')}.json"
+                if (
+                    str(release.get("source_kind") or "").lower() != "scoop-bucket"
+                    or str(release.get("source_id") or "") != expected_source_id
+                ):
+                    denial_reasons.append("stored release evidence does not match the current Scoop bucket source")
         if denial_reasons:
             event = rec.make_maintenance(
                 outcome="denied", reason="; ".join(denial_reasons), tests=[], verification={"plan": plan}, **base_event
@@ -285,7 +385,10 @@ class Executor:
         )
         self.store.append_maintenance([started])
         try:
-            self.runner(list(command), cwd=project_root) if project_root else self.runner(list(command))
+            if project_root:
+                self.runner(list(command), cwd=project_root, timeout=self.install_timeout)
+            else:
+                self.runner(list(command), timeout=self.install_timeout)
         except DiscoveryCommandError as exc:
             event = rec.make_maintenance(
                 outcome="failed",
