@@ -12,7 +12,7 @@ Do NOT load: unstored or lexical version guesses; candidates come only from stor
 
 ## Process
 1. Run `python -m update plan` to see recommendations, risks, pins and blocked reasons.
-2. Run `python -m update update <component>` for a dry-run plan. Applying needs `--execute --approve`, plus `--approve-major` for major changes.
+2. Run `python -m update update <component>` for a dry-run plan. Applying needs `--execute --approve`, plus `--approve-major` for major changes. Pinned components, targets outside the declared range, and transitive dependencies are refused at the command and executor layers; edit the manifest (or update the direct dependency) instead.
 3. Project updates refuse dirty worktrees and land on a reversible `update/<name>-<version>` branch.
 4. Every outcome - planned, denied, failed, partial, succeeded - is appended to Maintenance History.
 
