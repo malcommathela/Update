@@ -23,7 +23,7 @@ from update.releases import (
     fetch_component_releases,
     osv_advisories,
 )
-from update.schedule import SessionLockHeld, due_windows, run_due_check, validate_config
+from update.schedule import SessionLockHeld, due_windows, run_due_check, session_lock, validate_config
 from update.store import Store
 
 
@@ -246,6 +246,14 @@ def _save_window_outcome(store: Store, snapshot: dict[str, Any]) -> None:
             state["last_check"] = snapshot["last_check"]
 
 
+def _auto_discover() -> list[dict[str, Any]] | None:
+    try:
+        records = list(discovery.discover_installed()["records"])
+    except Exception:
+        return None
+    return records or None
+
+
 def _session_start(store: Store, harness_name: str, *, offline: bool = False) -> dict[str, Any]:
     config = validate_config(store.load_config())
     from datetime import datetime
@@ -255,17 +263,23 @@ def _session_start(store: Store, harness_name: str, *, offline: bool = False) ->
     lock_held = False
     error_note: str | None = None
     try:
-        result = run_due_check(
-            root=store.root,
-            harness=harness_name,
-            now=now,
-            config=config,
-            load_state=store.load_state,
-            save_outcome=lambda snapshot: _save_window_outcome(store, snapshot),
-            check=lambda: run_check_pipeline(store, offline=offline),
-        )
-        if result.get("ran"):
-            check_summary = result
+        if store.load_state().get("last_check") is None:
+            with session_lock(store.root, harness_name):
+                if store.load_state().get("last_check") is None:
+                    summary = run_check_pipeline(store, offline=offline, discovered=_auto_discover())
+                    check_summary = {"ran": True, "windows": ["initial"], "summary": summary}
+        else:
+            result = run_due_check(
+                root=store.root,
+                harness=harness_name,
+                now=now,
+                config=config,
+                load_state=store.load_state,
+                save_outcome=lambda snapshot: _save_window_outcome(store, snapshot),
+                check=lambda: run_check_pipeline(store, offline=offline, discovered=_auto_discover()),
+            )
+            if result.get("ran"):
+                check_summary = result
     except SessionLockHeld:
         lock_held = True
     except Exception as exc:
@@ -594,7 +608,7 @@ def _cmd_observe(args: argparse.Namespace) -> int:
     state_after = store.load_state()
     due = due_windows(now, config, state_after)
     check_ran = False
-    if due:
+    if due or state_after.get("last_check") is None:
         _session_start(store, args.harness, offline=args.offline)
         check_ran = True
     if args.format in ("gemini", "cursor"):

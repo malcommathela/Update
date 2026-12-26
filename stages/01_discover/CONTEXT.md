@@ -10,7 +10,7 @@ One job: discover what exists with provenance, changing nothing on the machine.
 Do NOT load: release history, other stages' contracts, or the whole local workspace.
 
 ## Process
-1. Run `python -m update scan` (add `--root DIR` to also scan git repositories).
+1. Sessions discover automatically: the first session and each due window run discovery before the check. Run `python -m update scan` manually only for debugging (add `--root DIR` to also scan git repositories).
 2. Parsers read package-manager metadata only; commands are argv lists with secret env scrubbed.
 3. Anything not discoverable reliably enters by explicit `register` or `import-inventory`, at `inferred` confidence.
 

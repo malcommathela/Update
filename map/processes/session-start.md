@@ -7,11 +7,11 @@ produces: [../objects/core/store.md]
 
 # session-start
 
-A harness session starts (or observes a tool), due windows run the maintenance check once, and concise finding lines go back into native context.
+A harness session starts (or observes a tool), the first session runs discovery plus a check immediately, due windows re-run both once per window, and concise finding lines go back into native context.
 
 ## Input -> Movement -> Output
 
-Input is a native lifecycle event translated by an adapter into `session-start` or `observe`. Movement loads config/state, computes due windows in the local timezone, takes the session lock, runs the check pipeline only when due, and records window outcomes with backoff on failure. Output is native-format notification text (plain, Gemini JSON, or Cursor JSON) plus persisted findings for later sessions.
+Input is a native lifecycle event translated by an adapter into `session-start` or `observe`. Movement loads config/state, computes due windows in the local timezone, takes the session lock, runs the check pipeline with automatic rediscovery when due (or immediately on the first-ever check), and records window outcomes with backoff on failure. Output is native-format notification text (plain, Gemini JSON, or Cursor JSON; OpenCode plugin logs the lines) plus persisted findings for later sessions.
 
 ## Why this shape
 

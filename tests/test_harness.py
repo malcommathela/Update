@@ -29,6 +29,8 @@ class HarnessTests(unittest.TestCase):
         self.assertIn("session.created", plugin)
         self.assertIn("tool.execute.after", plugin)
         self.assertIn("spawn", plugin)
+        self.assertIn('"pipe"', plugin)
+        self.assertIn("app?.log", plugin)
         self.assertNotIn("$`", plugin)
 
     def test_adapter_files_match_documented_locations(self) -> None:

@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from update import records as rec
 from update.cli import main, run_check_pipeline
@@ -118,6 +119,67 @@ class EndToEndTests(unittest.TestCase):
             )
             self.assertEqual(len(pending_findings(store.load_state())), 1)
             self.assertEqual(store.load_state()["windows"]["2026-01-01|09:00"]["run_id"], "r")
+
+    def test_session_start_first_run_and_due_window_discover_automatically(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            workspace = str(Path(temp) / "ws")
+            self.assertEqual(main(["--workspace", workspace, "init"]), 0)
+            first = rec.make_inventory(
+                ecosystem="npm",
+                name="demo",
+                observed_version="1.2.3",
+                confidence="verified",
+                evidence={"method": "npm-list"},
+            )
+            second = rec.make_inventory(
+                ecosystem="npm",
+                name="demo2",
+                observed_version="2.0.0",
+                confidence="verified",
+                evidence={"method": "npm-list"},
+            )
+            calls: list[int] = []
+
+            def fake_discover() -> dict:
+                calls.append(1)
+                records = [first] if len(calls) == 1 else [first, second]
+                return {"records": records, "unsupported": [], "failures": []}
+
+            with mock.patch("update.discovery.discover_installed", fake_discover):
+                self.assertEqual(
+                    main(
+                        [
+                            "--workspace",
+                            workspace,
+                            "session-start",
+                            "--harness",
+                            "opencode",
+                            "--offline",
+                        ]
+                    ),
+                    0,
+                )
+                self.assertEqual(len(calls), 1)
+                store = Store(Path(workspace))
+                self.assertIn("npm:demo", store.load_inventory())
+                config = store.load_config()
+                config["windows"] = ["00:00", "00:01", "00:02"]
+                store.save_config(config)
+                self.assertEqual(
+                    main(
+                        [
+                            "--workspace",
+                            workspace,
+                            "session-start",
+                            "--harness",
+                            "opencode",
+                            "--offline",
+                        ]
+                    ),
+                    0,
+                )
+                self.assertGreaterEqual(len(calls), 2)
+                self.assertIn("npm:demo2", store.load_inventory())
 
     def test_cli_init_register_report_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
