@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="Update logo" width="240">
+</p>
+
 # Update
 
 Cross-harness, local-first software maintenance tracking for a developer machine. Update discovers what you have installed, checks authoritative upstream releases, explains what is outdated and why, and - only when you explicitly approve - applies updates through your existing package managers, verifies the result, and records everything.
@@ -8,31 +12,30 @@ No daemon, no cloud service, no database, no custom agent runtime. Checks run in
 
 ```bash
 pip install .
-python -m update init
-python -m update doctor
 ```
 
 Requires Python >= 3.11. The core uses only the standard library.
 
-## Quick start
+## Quick start — automatic after a one-time harness install
 
 ```bash
-python -m update scan --root ~/Projects          # discover installed tools + git repositories
-python -m update deps ~/Projects/my-app          # dependency graph for one project (read-only)
-python -m update check --project ~/Projects/my-app
-python -m update plan                            # recommendations, risks, blocked reasons
-python -m update report
-python -m update update npm:demo                 # dry-run plan only
-python -m update update npm:demo --approve --execute
-python -m update update npm:demo --approve --approve-major --execute   # major versions
+python -m update harness install opencode --project .   # or claude/codex/gemini/copilot/cursor
 ```
+
+Then restart your harness and just use it. No scan/check/plan commands to remember:
+
+- **First session** automatically discovers installed software and runs a first check immediately.
+- **After that**, each due daily window (default 09:00, 13:00, 18:00) re-discovers and re-checks inside active sessions, and findings are surfaced in session context.
+- The only step that stays yours is **approval**: when your agent presents a recommended update, approving in chat is enough — the agent runs the approval-gated update and verification for you. Major versions are presented separately.
+
+Manual commands (`scan`, `check`, `plan`, `report`, `update`, …) remain available for debugging, scripting, and one-off checks; run `python -m update doctor` if anything looks wrong. Project dependency graphs (`update deps <path>`, `update check --project <path>`) are analyzed on demand when you work in that project.
 
 ## How it works
 
-1. **Discovery** (`update scan`): parses npm/pnpm/yarn global installs, pip/uv lists, Poetry project output, `cargo install --list`, Go binary build info, Homebrew, dpkg, Docker containers, Python/Node environments and git repositories under given roots. Anything unreliable enters via `update register` / `update import-inventory` with explicit `inferred` confidence.
+1. **Discovery** (automatic in sessions; `update scan` manually): parses npm/pnpm/yarn global installs, pip/uv lists, Poetry project output, `cargo install --list`, Go binary build info, Homebrew, dpkg, Docker containers, Python/Node environments and git repositories under given roots. Anything unreliable enters via `update register` / `update import-inventory` with explicit `inferred` confidence.
 2. **Release intelligence** (`update check`/`releases`): GitHub Releases/tags, npm registry, PyPI, crates.io and the Go module proxy are fetched and stored once in Release History. OSV advisories are attached only when authoritative. Offline and rate-limited runs keep prior history.
 3. **Dependency analysis** (`update deps`): npm manifests + `package-lock.json`/`yarn.lock`, Python `pyproject.toml`/`requirements.txt` + `uv.lock`/`poetry.lock`/`Pipfile.lock`, Cargo + `Cargo.lock`, Go `go.mod`. Declared ranges and resolved versions stay separate; mismatches are reported. Project files are never modified.
-4. **Scheduling**: three windows per day (default 09:00, 13:00, 18:00 in your local timezone, configurable via `update config`). On session start, due or overdue windows run once; during long sessions, tool observations re-check whether a window became due. No active session means no check - `AGENTS.md` cannot wake an inactive harness.
+4. **Scheduling**: the first session after install discovers and checks immediately. After that, three windows per day (default 09:00, 13:00, 18:00 in your local timezone, configurable via `update config`) each re-discover and re-check once; during long sessions, tool observations re-check whether a window became due. No active session means no check - `AGENTS.md` cannot wake an inactive harness.
 5. **Evaluation**: verifies observed versions against stored releases, advisories, pins and lockfile ranges; classifies patch/minor/major risk. Never picks the lexical maximum version.
 6. **Safe execution**: dry-run by default. Applying requires `--approve` (and `--approve-major` for majors), refuses dirty git worktrees, uses a reversible branch for project updates, verifies the actually installed version afterwards, optionally runs your configured test command, and appends a Maintenance History event for every outcome. Inventory changes only after verification.
 7. **Reporting**: deduplicated findings persist until acknowledged and surface at the next session start. `update report` shows discovered, recommended, approved, attempted, verified and blocked states.
