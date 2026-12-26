@@ -8,6 +8,8 @@ from update.discovery import (
     _windows_batch_argv,
     discover_installed,
     discover_repositories,
+    discover_scoop,
+    discover_winget,
     parse_brew_list,
     parse_cargo_install_list,
     parse_docker_ps_jsonlines,
@@ -24,6 +26,13 @@ from update.discovery import (
 WINGET_EXPORT = {
     "Sources": [
         {
+            "SourceDetails": {"Name": "msstore", "Type": "Microsoft.Store"},
+            "Packages": [
+                {"PackageIdentifier": "Microsoft.VisualStudioCode", "Version": "9.9.9"},
+                {"PackageIdentifier": "9EXAMPLE", "Version": "2.0.0"},
+            ],
+        },
+        {
             "SourceDetails": {"Name": "winget", "Type": "Microsoft.PreIndexed.Package"},
             "Packages": [
                 {"PackageIdentifier": "Microsoft.VisualStudioCode", "Version": "1.100.0"},
@@ -31,10 +40,6 @@ WINGET_EXPORT = {
                 {"PackageIdentifier": "No.Version"},
                 {"Version": "1.0.0"},
             ],
-        },
-        {
-            "SourceDetails": {"Name": "msstore", "Type": "Microsoft.Store"},
-            "Packages": [{"PackageIdentifier": "9EXAMPLE", "Version": "2.0.0"}],
         },
     ]
 }
@@ -47,6 +52,7 @@ SCOOP_EXPORT = {
     "apps": [
         {"Name": "git", "Version": "2.44.0", "Source": "main"},
         {"Name": "customtool", "Version": "0.3.0", "Source": "custom"},
+        {"Name": "globaltool", "Version": "4.0.0", "Source": "main", "Info": "Global install"},
         {"Name": "versionless", "Source": "main"},
         {"Version": "1.0.0", "Source": "main"},
     ],
@@ -126,7 +132,9 @@ class DiscoveryParserTests(unittest.TestCase):
 
         scoop_items = parse_scoop_export_json(json.dumps(SCOOP_EXPORT))
         scoop_by_name = {item["name"]: item for item in scoop_items}
-        self.assertEqual(set(scoop_by_name), {"git", "customtool", "versionless"})
+        self.assertEqual(set(scoop_by_name), {"git", "customtool", "globaltool", "versionless"})
+        self.assertTrue(scoop_by_name["globaltool"]["evidence"]["global"])
+        self.assertFalse(scoop_by_name["git"]["evidence"]["global"])
         self.assertEqual(scoop_by_name["git"]["observed_version"], "2.44.0")
         self.assertEqual(scoop_by_name["git"]["evidence"]["bucket"], "main")
         self.assertEqual(
@@ -154,6 +162,28 @@ class DiscoveryParserTests(unittest.TestCase):
         self.assertIn("demo", names)
         self.assertIn("python", names)
         self.assertTrue(any("npm" in item for item in result["unsupported"]))
+
+    def test_windows_export_wrappers_reject_empty_and_malformed_output(self) -> None:
+        with self.assertRaises(DiscoveryCommandError):
+            discover_winget(runner=lambda argv, **kwargs: "")
+        with self.assertRaises(DiscoveryCommandError):
+            discover_scoop(runner=lambda argv, **kwargs: "")
+        with self.assertRaises(DiscoveryCommandError):
+            discover_scoop(runner=lambda argv, **kwargs: "{oops")
+
+        def malformed_winget(argv: list[str], **kwargs: object) -> str:
+            Path(argv[argv.index("-o") + 1]).write_text("{oops", encoding="utf-8")
+            return ""
+
+        with self.assertRaises(DiscoveryCommandError):
+            discover_winget(runner=malformed_winget)
+
+        def empty_winget(argv: list[str], **kwargs: object) -> str:
+            Path(argv[argv.index("-o") + 1]).write_text('{"Sources": []}', encoding="utf-8")
+            return ""
+
+        self.assertEqual(discover_winget(runner=empty_winget), [])
+        self.assertEqual(discover_scoop(runner=lambda argv, **kwargs: '{"apps": []}'), [])
 
     def test_windows_discovery_uses_winget_export_file_and_scoop_export(self) -> None:
         seen: list[list[str]] = []

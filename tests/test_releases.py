@@ -154,6 +154,7 @@ class ReleaseTests(unittest.TestCase):
                 {"name": ".validation", "type": "dir"},
                 {"name": "1.0.0", "type": "dir"},
                 {"name": "1.1.0", "type": "dir"},
+                {"name": "Insiders", "type": "dir"},
                 {"name": "README.md", "type": "file"},
             ]
             return 200, {}, json.dumps(payload).encode("utf-8")
@@ -167,6 +168,22 @@ class ReleaseTests(unittest.TestCase):
             winget_package("Example.App", "winget:example-app", transport=transport_for({}), sleep=lambda _: None)
         with self.assertRaises(UnsupportedSourceError):
             winget_package("App", "winget:app", transport=transport, sleep=lambda _: None)
+        msstore_component = {
+            "id": "winget:example-app",
+            "ecosystem": "winget",
+            "name": "Example.App",
+            "evidence": {"winget_source": "msstore"},
+        }
+        with self.assertRaises(UnsupportedSourceError):
+            fetch_component_releases(msstore_component, transport=transport, sleep=lambda _: None)
+        winget_evidence_component = {
+            "id": "winget:example-app",
+            "ecosystem": "winget",
+            "name": "Example.App",
+            "evidence": {"winget_source": "winget"},
+        }
+        resolved = fetch_component_releases(winget_evidence_component, transport=transport, sleep=lambda _: None)
+        self.assertEqual([item["version_original"] for item in resolved], ["1.0.0", "1.1.0"])
 
     def test_scoop_bucket_manifest_latest_version(self) -> None:
         seen_urls: list[str] = []
@@ -183,7 +200,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0]["version_original"], "2.45.0")
         self.assertEqual(records[0]["source_kind"], "scoop-bucket")
-        self.assertEqual(records[0]["source_id"], "scoopinstaller/main")
+        self.assertEqual(records[0]["source_id"], "scoopinstaller/main/bucket/git.json")
+        other_app = scoop_bucket_app(
+            "https://github.com/ScoopInstaller/Main.git",
+            "curl",
+            "scoop:curl",
+            transport=transport,
+            sleep=lambda _: None,
+        )
+        self.assertEqual(other_app[0]["source_id"], "scoopinstaller/main/bucket/curl.json")
+        self.assertNotEqual(other_app[0]["id"], records[0]["id"])
         self.assertTrue(seen_urls[0].endswith("/contents/bucket/git.json"))
         with self.assertRaises(UnsupportedSourceError):
             scoop_bucket_app(

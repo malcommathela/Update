@@ -313,7 +313,17 @@ def parse_winget_export_json(text: str) -> list[dict[str, Any]]:
                 },
             )
             existing = by_id.get(str(record["id"]))
-            if existing is None or (existing.get("observed_version") is None and version is not None):
+            raw_existing_evidence = existing.get("evidence") if existing else None
+            existing_evidence = raw_existing_evidence if isinstance(raw_existing_evidence, dict) else {}
+            prefer_winget_source = (
+                source_name.lower() == "winget"
+                and str(existing_evidence.get("winget_source") or "").lower() != "winget"
+            )
+            if (
+                existing is None
+                or (existing.get("observed_version") is None and version is not None)
+                or prefer_winget_source
+            ):
                 by_id[str(record["id"])] = record
     return list(by_id.values())
 
@@ -345,6 +355,9 @@ def parse_scoop_export_json(text: str) -> list[dict[str, Any]]:
         bucket = str(app.get("Source") or "")
         bucket_url = bucket_urls.get(bucket, "")
         source_ref = {"kind": "scoop-bucket", "id": bucket_url or bucket} if bucket else None
+        info = app.get("Info") or ""
+        info_text = " ".join(str(part) for part in info) if isinstance(info, list) else str(info)
+        is_global = "global install" in info_text.lower()
         items.append(
             _component(
                 "scoop",
@@ -353,7 +366,7 @@ def parse_scoop_export_json(text: str) -> list[dict[str, Any]]:
                 "scoop-export",
                 confidence="verified" if version else "unknown",
                 source=source_ref,
-                extra_evidence={"bucket": bucket, "bucket_source": bucket_url},
+                extra_evidence={"bucket": bucket, "bucket_source": bucket_url, "global": is_global},
             )
         )
     return items
@@ -366,9 +379,15 @@ def discover_winget(*, runner: Runner = run_argv) -> list[dict[str, Any]]:
     argv = ["winget", "export", "-o", str(target), "--include-versions", "--accept-source-agreements"]
     try:
         runner(argv)
-        if not target.is_file():
-            raise DiscoveryCommandError(argv, "winget export produced no output file")
         text = target.read_text(encoding="utf-8-sig", errors="replace")
+        if not text.strip():
+            raise DiscoveryCommandError(argv, "winget export produced empty output")
+        try:
+            parsed = json.loads(text.lstrip("\ufeff"))
+        except json.JSONDecodeError as exc:
+            raise DiscoveryCommandError(argv, "winget export produced malformed JSON") from exc
+        if not isinstance(parsed, dict):
+            raise DiscoveryCommandError(argv, "winget export produced unexpected JSON")
     except DiscoveryCommandError:
         raise
     except OSError as exc:
@@ -380,7 +399,17 @@ def discover_winget(*, runner: Runner = run_argv) -> list[dict[str, Any]]:
 
 
 def discover_scoop(*, runner: Runner = run_argv) -> list[dict[str, Any]]:
-    return parse_scoop_export_json(runner(["scoop", "export"]))
+    argv = ["scoop", "export"]
+    text = runner(argv)
+    if not text.strip():
+        raise DiscoveryCommandError(argv, "scoop export produced empty output")
+    try:
+        parsed = json.loads(text.lstrip("\ufeff"))
+    except json.JSONDecodeError as exc:
+        raise DiscoveryCommandError(argv, "scoop export produced malformed JSON") from exc
+    if not isinstance(parsed, dict):
+        raise DiscoveryCommandError(argv, "scoop export produced unexpected JSON")
+    return parse_scoop_export_json(text)
 
 
 def discover_installed(

@@ -384,6 +384,8 @@ def winget_package(
         version = str(item.get("name") or "").strip()
         if not version or version.startswith("."):
             continue
+        if not (version[0].isdigit() or (version[0] in ("v", "V") and len(version) > 1 and version[1].isdigit())):
+            continue
         records.append(
             rec.make_release(
                 component_id=component_id,
@@ -447,7 +449,7 @@ def scoop_bucket_app(
         rec.make_release(
             component_id=component_id,
             source_kind="scoop-bucket",
-            source_id=f"{owner}/{repo}",
+            source_id=f"{owner}/{repo}/bucket/{manifest_name}",
             version_original=version,
             channel=channel_of(version),
             is_prerelease=channel_of(version) == "prerelease",
@@ -528,6 +530,13 @@ def fetch_component_releases(
     if ecosystem == "go":
         return go_module(name, component_id, transport=transport, offline=offline)
     if ecosystem == "winget":
+        evidence = component.get("evidence", {}) if isinstance(component.get("evidence"), dict) else {}
+        winget_source = str(evidence.get("winget_source") or "")
+        if winget_source and winget_source.lower() != "winget":
+            raise UnsupportedSourceError(
+                f"WinGet package {name} was discovered from source {winget_source!r}, not the winget source; "
+                "it is discovery-only"
+            )
         return winget_package(name, component_id, transport=transport, offline=offline, sleep=sleep)
     raise UnsupportedSourceError(
         f"no authoritative release source known for ecosystem={ecosystem} name={name}; register an explicit source"
