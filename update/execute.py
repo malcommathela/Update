@@ -8,7 +8,7 @@ from typing import Any
 from update import records as rec
 from update.discovery import DiscoveryCommandError, run_argv
 from update.store import Store
-from update.versions import bump_kind, compare_versions
+from update.versions import bump_kind, compare_versions, satisfies
 
 Runner = Callable[..., str]
 Verifier = Callable[[dict[str, Any], str, Path | None], str | None]
@@ -202,6 +202,14 @@ class Executor:
             denial_reasons.append("target version is not among stored authoritative releases")
         if current and compare_versions(bare_target, _bare(current)) <= 0:
             denial_reasons.append("target is not newer than the observed version")
+        evidence = component.get("evidence", {}) if isinstance(component.get("evidence"), dict) else {}
+        declared_range = evidence.get("declared_range")
+        if component.get("kind") == "dependency" and evidence.get("direct") is False:
+            denial_reasons.append("transitive dependency; update the direct dependency that requires it")
+        if declared_range and re.fullmatch(r"v?\d+\.\d+\.\d+", str(declared_range)):
+            denial_reasons.append("component is pinned by its project manifest; edit the manifest to change versions")
+        elif declared_range and satisfies(bare_target, str(declared_range)) is False:
+            denial_reasons.append(f"target {bare_target} does not satisfy declared range {declared_range}")
         if denial_reasons:
             event = rec.make_maintenance(
                 outcome="denied", reason="; ".join(denial_reasons), tests=[], verification={"plan": plan}, **base_event

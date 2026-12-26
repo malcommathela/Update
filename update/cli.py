@@ -25,6 +25,7 @@ from update.releases import (
 )
 from update.schedule import SessionLockHeld, due_windows, run_due_check, session_lock, validate_config
 from update.store import Store
+from update.versions import satisfies
 
 
 def repo_root() -> Path | None:
@@ -46,8 +47,35 @@ def constraints_from_analysis(analyses: list[dict[str, Any]]) -> dict[str, dict[
                 continue
             declared = str(node["declared_range"])
             pinned = bool(__import__("re").fullmatch(r"v?\d+\.\d+\.\d+", declared))
-            constraints.setdefault(str(node["component_id"]), {"declared_range": declared, "pinned": pinned})
+            constraints.setdefault(
+                str(node["component_id"]), {"declared_range": declared, "pinned": pinned, "direct": True}
+            )
     return constraints
+
+
+def constraints_from_inventory(inventory: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    constraints: dict[str, dict[str, Any]] = {}
+    for component_id, component in inventory.items():
+        if component.get("kind") != "dependency":
+            continue
+        evidence = component.get("evidence", {}) if isinstance(component.get("evidence"), dict) else {}
+        declared = evidence.get("declared_range")
+        direct = evidence.get("direct")
+        if declared is None and direct is not False:
+            continue
+        pinned = bool(declared and __import__("re").fullmatch(r"v?\d+\.\d+\.\d+", str(declared)))
+        constraints[str(component_id)] = {
+            "declared_range": str(declared) if declared is not None else None,
+            "pinned": pinned,
+            "direct": direct if isinstance(direct, bool) else None,
+        }
+    return constraints
+
+
+def merged_constraints(
+    inventory: dict[str, dict[str, Any]], analyses: list[dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    return {**constraints_from_inventory(inventory), **constraints_from_analysis(analyses)}
 
 
 def upsert_dependency_nodes(store: Store, analyses: list[dict[str, Any]]) -> int:
@@ -203,7 +231,7 @@ def run_check_pipeline(
     findings = evaluate_all(
         store.load_inventory(),
         store.releases_by_component(),
-        constraints=constraints_from_analysis(analyses),
+        constraints=merged_constraints(store.load_inventory(), analyses),
         advisories_by_component=advisories_by_component,
         allow_prerelease=bool(config.get("allow_prerelease", False)),
     )
@@ -504,7 +532,7 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     findings = evaluate_all(
         store.load_inventory(),
         store.releases_by_component(),
-        constraints=constraints_from_analysis(analyses),
+        constraints=merged_constraints(store.load_inventory(), analyses),
         allow_prerelease=bool(store.load_config().get("allow_prerelease", False)),
     )
     with store.locked_state() as state:
@@ -535,6 +563,7 @@ def _cmd_update(args: argparse.Namespace) -> int:
     findings = evaluate_all(
         inventory,
         store.releases_by_component(),
+        constraints=constraints_from_inventory(inventory),
         allow_prerelease=bool(store.load_config().get("allow_prerelease", False)),
     )
     finding = next((item for item in findings if item["component_id"] == args.component), None)
@@ -544,6 +573,18 @@ def _cmd_update(args: argparse.Namespace) -> int:
     if not target:
         print("no candidate version found; run `update check` or pass --version", file=sys.stderr)
         return 2
+    if finding:
+        hard_blocks: list[str] = []
+        if finding.get("pinned"):
+            hard_blocks.append("component is pinned by its project manifest; edit the manifest to change versions")
+        if finding.get("direct") is False:
+            hard_blocks.append("transitive dependency; update the direct dependency that requires it")
+        declared = finding.get("declared_range")
+        if declared and not finding.get("pinned") and satisfies(target, str(declared)) is False:
+            hard_blocks.append(f"target {target} does not satisfy declared range {declared}")
+        if hard_blocks:
+            print(f"Update blocked for {args.component}: {'; '.join(hard_blocks)}", file=sys.stderr)
+            return 1
     approval = {"explicit": bool(args.approve), "background": bool(args.background), "approved_by": "cli-flag"}
     test_command = None
     if args.test_command:

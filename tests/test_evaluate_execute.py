@@ -46,6 +46,20 @@ class EvaluateTests(unittest.TestCase):
         ranged = evaluate_component(comp, [release("2.0.0")], declared_range="^1.0.0", allow_major=True)
         self.assertEqual(ranged["status"], "blocked")
         self.assertTrue(any("does not satisfy" in item for item in ranged["blocked_reasons"]))
+        in_range = evaluate_component(comp, [release("1.2.4")], declared_range="^1.0.0", direct=True)
+        self.assertEqual(in_range["status"], "recommended")
+
+    def test_transitive_dependency_blocked_from_stored_evidence(self) -> None:
+        dep = rec.make_inventory(
+            ecosystem="npm",
+            name="demo",
+            kind="dependency",
+            observed_version="1.2.3",
+            evidence={"method": "dependency-analysis", "direct": False, "declared_range": "^1.0.0"},
+        )
+        findings = evaluate_all({"npm:demo": dep}, {"npm:demo": [release("1.2.4")]})
+        self.assertEqual(findings[0]["status"], "blocked")
+        self.assertTrue(any("transitive" in item for item in findings[0]["blocked_reasons"]))
 
     def test_prerelease_not_recommended_for_stable_component(self) -> None:
         finding = evaluate_component(component(), [release("2.0.0-rc.1", prerelease=True)])
@@ -132,6 +146,46 @@ class ExecuteTests(unittest.TestCase):
         self.assertEqual(result["status"], "partial")
         self.assertEqual(self.store.load_inventory()["npm:demo"]["observed_version"], "1.2.3")
         self.assertEqual(self.store.load_maintenance()[-1]["outcome"], "partial")
+
+    def test_pinned_transitive_and_out_of_range_denied_at_execute(self) -> None:
+        specs = [
+            ("pinned", "1.2.3", True, "1.2.4", "pinned"),
+            ("trans", "^1.0.0", False, "1.2.4", "transitive"),
+            ("ranged", "^1.0.0", True, "2.0.0", "does not satisfy"),
+        ]
+        for name, declared, direct, target, expected in specs:
+            dep = rec.make_inventory(
+                ecosystem="npm",
+                name=name,
+                kind="dependency",
+                observed_version="1.2.3",
+                evidence={"method": "dependency-analysis", "direct": direct, "declared_range": declared},
+            )
+            self.store.upsert_inventory([dep])
+            self.store.add_releases(
+                [
+                    rec.make_release(
+                        component_id=f"npm:{name}",
+                        source_kind="npm-registry",
+                        source_id=name,
+                        version_original=target,
+                        channel="stable",
+                    )
+                ]
+            )
+            commands: list[list[str]] = []
+            executor = Executor(self.store, runner=self.fake_runner(commands), verifier=lambda c, t, p: t)
+            result = executor.apply(
+                f"npm:{name}",
+                target,
+                approval={"explicit": True},
+                approved_major=True,
+                dry_run=False,
+            )
+            self.assertEqual(result["status"], "denied", name)
+            self.assertIn(expected, result["reason"])
+            self.assertEqual(commands, [])
+            self.assertEqual(self.store.load_inventory()[f"npm:{name}"]["observed_version"], "1.2.3")
 
     def test_evaluate_all_groups(self) -> None:
         other = rec.make_inventory(ecosystem="npm", name="other", observed_version="1.0.0")

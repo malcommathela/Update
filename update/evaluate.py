@@ -56,6 +56,13 @@ def latest_stable(releases: list[dict[str, Any]]) -> dict[str, Any] | None:
     return stable[0]
 
 
+def transitive_reason(component: dict[str, Any], direct: bool | None) -> str | None:
+    evidence = component.get("evidence", {}) if isinstance(component.get("evidence"), dict) else {}
+    if component.get("kind") == "dependency" and (direct is False or evidence.get("direct") is False):
+        return "transitive dependency; update the direct dependency that requires it"
+    return None
+
+
 def evaluate_component(
     component: dict[str, Any],
     releases: list[dict[str, Any]] | None,
@@ -63,6 +70,7 @@ def evaluate_component(
     advisories: list[str] | None = None,
     declared_range: str | None = None,
     pinned: bool = False,
+    direct: bool | None = None,
     allow_prerelease: bool = False,
     allow_major: bool = False,
 ) -> dict[str, Any]:
@@ -93,6 +101,7 @@ def evaluate_component(
         "advisories": advisory_ids,
         "declared_range": declared_range,
         "pinned": bool(pinned),
+        "direct": direct,
     }
     if component.get("tracking_state") == "ignored":
         finding["status"] = "ignored"
@@ -152,6 +161,9 @@ def evaluate_component(
             finding["blocked_reasons"].append("major changes require explicit major approval")
     if pinned:
         finding["blocked_reasons"].append("component is pinned")
+    transitive = transitive_reason(component, direct)
+    if transitive:
+        finding["blocked_reasons"].append(transitive)
     if declared_range:
         outcome = satisfies(candidate, declared_range)
         if outcome is False:
@@ -187,6 +199,7 @@ def evaluate_all(
                 advisories=advisories_by_component.get(component_id, []),
                 declared_range=constraint.get("declared_range"),
                 pinned=bool(constraint.get("pinned", False)),
+                direct=constraint.get("direct"),
                 allow_prerelease=allow_prerelease,
                 allow_major=allow_major,
             )

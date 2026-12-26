@@ -181,6 +181,57 @@ class EndToEndTests(unittest.TestCase):
                 self.assertGreaterEqual(len(calls), 2)
                 self.assertIn("npm:demo2", store.load_inventory())
 
+    def test_session_start_blocks_stored_pinned_dependency_and_update_refuses(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            workspace = str(Path(temp) / "ws")
+            self.assertEqual(main(["--workspace", workspace, "init"]), 0)
+            store = Store(Path(workspace))
+            dep = rec.make_inventory(
+                ecosystem="npm",
+                name="pinned",
+                kind="dependency",
+                observed_version="1.2.3",
+                evidence={"method": "dependency-analysis", "direct": True, "declared_range": "1.2.3"},
+            )
+            store.upsert_inventory([dep])
+            store.add_releases(
+                [
+                    rec.make_release(
+                        component_id="npm:pinned",
+                        source_kind="npm-registry",
+                        source_id="pinned",
+                        version_original="1.2.4",
+                        channel="stable",
+                    )
+                ]
+            )
+            with mock.patch(
+                "update.discovery.discover_installed",
+                return_value={"records": [], "unsupported": [], "failures": []},
+            ):
+                self.assertEqual(
+                    main(
+                        [
+                            "--workspace",
+                            workspace,
+                            "session-start",
+                            "--harness",
+                            "opencode",
+                            "--offline",
+                        ]
+                    ),
+                    0,
+                )
+            findings = store.load_state()["findings"]
+            pinned_finding = next(item for item in findings if item["component_id"] == "npm:pinned")
+            self.assertEqual(pinned_finding["status"], "blocked")
+            self.assertTrue(pinned_finding["pinned"])
+            self.assertEqual(
+                main(["--workspace", workspace, "update", "npm:pinned", "--approve", "--execute"]),
+                1,
+            )
+            self.assertEqual(store.load_inventory()["npm:pinned"]["observed_version"], "1.2.3")
+
     def test_cli_init_register_report_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             workspace = str(Path(temp) / "ws")
