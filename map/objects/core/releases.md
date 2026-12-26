@@ -22,7 +22,7 @@ Only the registry that served the installed package can say what versions exist;
 - `fetch_component_releases` resolves explicit source first, then ecosystem defaults, else `UnsupportedSourceError`.
 - `osv_advisories` returns ids plus an error note; never invents vulnerability status.
 
-Citations: `update/releases.py:140` github_releases, `update/releases.py:212` npm_package (plus pypi/crates/go/winget/scoop adapters in the same file), `update/releases.py:490` fetch_component_releases, `update/releases.py:462` osv_advisories
+Citations: `update/releases.py:140` github_releases, `update/releases.py:212` npm_package (plus pypi/crates/go/winget/scoop adapters in the same file), `update/releases.py:497` fetch_component_releases, `update/releases.py:469` osv_advisories
 
 ## Connected to
 
