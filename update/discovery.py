@@ -6,7 +6,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -268,6 +270,119 @@ def parse_yarn_global_dir(root: Path) -> list[dict[str, Any]]:
     return items
 
 
+def parse_winget_export_json(text: str) -> list[dict[str, Any]]:
+    try:
+        data = json.loads(text.lstrip("\ufeff"))
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, dict):
+        return []
+    by_id: dict[str, dict[str, Any]] = {}
+    raw_sources = data.get("Sources")
+    sources = raw_sources if isinstance(raw_sources, list) else []
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        raw_details = source.get("SourceDetails")
+        details = raw_details if isinstance(raw_details, dict) else {}
+        source_name = str(details.get("Name") or "")
+        raw_packages = source.get("Packages")
+        packages = raw_packages if isinstance(raw_packages, list) else []
+        for package in packages:
+            if not isinstance(package, dict):
+                continue
+            package_id = str(package.get("PackageIdentifier") or "").strip()
+            if not package_id:
+                continue
+            raw_version = package.get("Version")
+            version = str(raw_version).strip() if raw_version is not None else None
+            if not version or version.lower() == "unknown":
+                version = None
+            source_ref = {"kind": "winget-pkgs", "id": package_id} if source_name.lower() == "winget" else None
+            record = _component(
+                "winget",
+                package_id,
+                version,
+                "winget-export",
+                confidence="verified" if version else "unknown",
+                source=source_ref,
+                extra_evidence={
+                    "package_identifier": package_id,
+                    "winget_source": source_name,
+                    "winget_source_type": str(details.get("Type") or ""),
+                },
+            )
+            existing = by_id.get(str(record["id"]))
+            if existing is None or (existing.get("observed_version") is None and version is not None):
+                by_id[str(record["id"])] = record
+    return list(by_id.values())
+
+
+def parse_scoop_export_json(text: str) -> list[dict[str, Any]]:
+    try:
+        data = json.loads(text.lstrip("\ufeff"))
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, dict):
+        return []
+    bucket_urls: dict[str, str] = {}
+    raw_buckets = data.get("buckets")
+    buckets = raw_buckets if isinstance(raw_buckets, list) else []
+    for bucket in buckets:
+        if isinstance(bucket, dict) and bucket.get("Name") and bucket.get("Source"):
+            bucket_urls[str(bucket["Name"])] = str(bucket["Source"])
+    items: list[dict[str, Any]] = []
+    raw_apps = data.get("apps")
+    apps = raw_apps if isinstance(raw_apps, list) else []
+    for app in apps:
+        if not isinstance(app, dict):
+            continue
+        name = str(app.get("Name") or "").strip()
+        if not name:
+            continue
+        raw_version = app.get("Version")
+        version = str(raw_version).strip() if raw_version else None
+        bucket = str(app.get("Source") or "")
+        bucket_url = bucket_urls.get(bucket, "")
+        source_ref = {"kind": "scoop-bucket", "id": bucket_url or bucket} if bucket else None
+        items.append(
+            _component(
+                "scoop",
+                name,
+                version,
+                "scoop-export",
+                confidence="verified" if version else "unknown",
+                source=source_ref,
+                extra_evidence={"bucket": bucket, "bucket_source": bucket_url},
+            )
+        )
+    return items
+
+
+def discover_winget(*, runner: Runner = run_argv) -> list[dict[str, Any]]:
+    handle, temp_name = tempfile.mkstemp(prefix="update-winget-export-", suffix=".json")
+    os.close(handle)
+    target = Path(temp_name)
+    argv = ["winget", "export", "-o", str(target), "--include-versions", "--accept-source-agreements"]
+    try:
+        runner(argv)
+        if not target.is_file():
+            raise DiscoveryCommandError(argv, "winget export produced no output file")
+        text = target.read_text(encoding="utf-8-sig", errors="replace")
+    except DiscoveryCommandError:
+        raise
+    except OSError as exc:
+        raise DiscoveryCommandError(argv, f"winget export output unreadable: {exc}") from exc
+    finally:
+        with suppress(OSError):
+            target.unlink()
+    return parse_winget_export_json(text)
+
+
+def discover_scoop(*, runner: Runner = run_argv) -> list[dict[str, Any]]:
+    return parse_scoop_export_json(runner(["scoop", "export"]))
+
+
 def discover_installed(
     *,
     runner: Runner = run_argv,
@@ -343,6 +458,15 @@ def discover_installed(
             )
         else:
             unsupported.append("dpkg: executable not found on this platform")
+    if system.startswith("win"):
+        if which("winget"):
+            attempt("winget", lambda: discover_winget(runner=runner))
+        else:
+            unsupported.append("winget: executable not found")
+        if which("scoop"):
+            attempt("scoop", lambda: discover_scoop(runner=runner))
+        else:
+            unsupported.append("scoop: executable not found")
     if which("docker"):
         attempt(
             "docker", lambda: parse_docker_ps_jsonlines(runner(["docker", "ps", "--format", "{{json .}}"], check=False))

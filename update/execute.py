@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from update import records as rec
-from update.discovery import DiscoveryCommandError, run_argv
+from update.discovery import DiscoveryCommandError, discover_scoop, discover_winget, run_argv
 from update.store import Store
 from update.versions import bump_kind, compare_versions, satisfies
 
@@ -45,6 +45,23 @@ def build_apply_command(
         return ["go", "install", f"{name}@{target}"]
     if ecosystem == "brew":
         return ["brew", "upgrade", name]
+    if ecosystem == "winget":
+        return [
+            "winget",
+            "upgrade",
+            "--id",
+            name,
+            "--exact",
+            "--version",
+            bare,
+            "--accept-package-agreements",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ]
+    if ecosystem == "scoop":
+        bucket = str(evidence.get("bucket") or "")
+        qualified = f"{bucket}/{name}" if bucket else name
+        return ["scoop", "install", f"{qualified}@{bare}"]
     return None
 
 
@@ -72,6 +89,26 @@ def default_verifier(
     ecosystem = str(component.get("ecosystem", "")).lower()
     name = str(component.get("name", ""))
     bare = _bare(target)
+    if ecosystem == "winget":
+        try:
+            records = discover_winget(runner=runner)
+        except Exception:
+            return None
+        for record in records:
+            if str(record.get("name", "")).lower() == name.lower():
+                observed = record.get("observed_version")
+                return str(observed) if observed else None
+        return None
+    if ecosystem == "scoop":
+        try:
+            records = discover_scoop(runner=runner)
+        except Exception:
+            return None
+        for record in records:
+            if str(record.get("name", "")).lower() == name.lower():
+                observed = record.get("observed_version")
+                return str(observed) if observed else None
+        return None
     command = build_verify_command(component)
     if ecosystem == "go":
         return target

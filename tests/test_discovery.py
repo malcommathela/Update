@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from update.discovery import (
+    DiscoveryCommandError,
     _windows_batch_argv,
     discover_installed,
     discover_repositories,
@@ -16,7 +17,40 @@ from update.discovery import (
     parse_pip_list_json,
     parse_pnpm_list_json,
     parse_poetry_show_text,
+    parse_scoop_export_json,
+    parse_winget_export_json,
 )
+
+WINGET_EXPORT = {
+    "Sources": [
+        {
+            "SourceDetails": {"Name": "winget", "Type": "Microsoft.PreIndexed.Package"},
+            "Packages": [
+                {"PackageIdentifier": "Microsoft.VisualStudioCode", "Version": "1.100.0"},
+                {"PackageIdentifier": "Albion.Online", "Version": "Unknown"},
+                {"PackageIdentifier": "No.Version"},
+                {"Version": "1.0.0"},
+            ],
+        },
+        {
+            "SourceDetails": {"Name": "msstore", "Type": "Microsoft.Store"},
+            "Packages": [{"PackageIdentifier": "9EXAMPLE", "Version": "2.0.0"}],
+        },
+    ]
+}
+
+SCOOP_EXPORT = {
+    "buckets": [
+        {"Name": "main", "Source": "https://github.com/ScoopInstaller/Main.git"},
+        {"Name": "custom", "Source": "https://gitlab.com/example/bucket.git"},
+    ],
+    "apps": [
+        {"Name": "git", "Version": "2.44.0", "Source": "main"},
+        {"Name": "customtool", "Version": "0.3.0", "Source": "custom"},
+        {"Name": "versionless", "Source": "main"},
+        {"Version": "1.0.0", "Source": "main"},
+    ],
+}
 
 
 class DiscoveryParserTests(unittest.TestCase):
@@ -70,6 +104,40 @@ class DiscoveryParserTests(unittest.TestCase):
         self.assertEqual(parse_npm_list_json("{oops"), [])
         self.assertEqual(parse_pip_list_json("not json"), [])
         self.assertEqual(parse_docker_ps_jsonlines("{bad\n"), [])
+        self.assertEqual(parse_winget_export_json("{oops"), [])
+        self.assertEqual(parse_winget_export_json('["not", "an", "object"]'), [])
+        self.assertEqual(parse_scoop_export_json("not json"), [])
+        self.assertEqual(parse_scoop_export_json('{"apps": "nope"}'), [])
+
+    def test_winget_and_scoop_export_fixtures(self) -> None:
+        winget_items = parse_winget_export_json(json.dumps(WINGET_EXPORT))
+        by_name = {item["name"]: item for item in winget_items}
+        self.assertEqual(by_name["Microsoft.VisualStudioCode"]["observed_version"], "1.100.0")
+        self.assertEqual(by_name["Microsoft.VisualStudioCode"]["ecosystem"], "winget")
+        self.assertEqual(
+            by_name["Microsoft.VisualStudioCode"]["source"],
+            {"kind": "winget-pkgs", "id": "Microsoft.VisualStudioCode"},
+        )
+        self.assertIsNone(by_name["Albion.Online"]["observed_version"])
+        self.assertEqual(by_name["Albion.Online"]["confidence"], "unknown")
+        self.assertIsNone(by_name["No.Version"]["observed_version"])
+        self.assertIsNone(by_name["9EXAMPLE"]["source"])
+        self.assertNotIn("1.0.0", by_name)
+
+        scoop_items = parse_scoop_export_json(json.dumps(SCOOP_EXPORT))
+        scoop_by_name = {item["name"]: item for item in scoop_items}
+        self.assertEqual(set(scoop_by_name), {"git", "customtool", "versionless"})
+        self.assertEqual(scoop_by_name["git"]["observed_version"], "2.44.0")
+        self.assertEqual(scoop_by_name["git"]["evidence"]["bucket"], "main")
+        self.assertEqual(
+            scoop_by_name["git"]["source"],
+            {"kind": "scoop-bucket", "id": "https://github.com/ScoopInstaller/Main.git"},
+        )
+        self.assertEqual(
+            scoop_by_name["customtool"]["evidence"]["bucket_source"], "https://gitlab.com/example/bucket.git"
+        )
+        self.assertIsNone(scoop_by_name["versionless"]["observed_version"])
+        self.assertEqual(scoop_by_name["versionless"]["confidence"], "unknown")
 
     def test_discovery_with_fake_runner_missing_managers_is_read_only_report(self) -> None:
         def runner(argv: list[str], **kwargs: object) -> str:
@@ -86,6 +154,51 @@ class DiscoveryParserTests(unittest.TestCase):
         self.assertIn("demo", names)
         self.assertIn("python", names)
         self.assertTrue(any("npm" in item for item in result["unsupported"]))
+
+    def test_windows_discovery_uses_winget_export_file_and_scoop_export(self) -> None:
+        seen: list[list[str]] = []
+
+        def runner(argv: list[str], **kwargs: object) -> str:
+            seen.append(list(argv))
+            if argv[:2] == ["winget", "export"]:
+                Path(argv[argv.index("-o") + 1]).write_text(json.dumps(WINGET_EXPORT), encoding="utf-8")
+                return ""
+            if argv[:2] == ["scoop", "export"]:
+                return json.dumps(SCOOP_EXPORT)
+            return ""
+
+        result = discover_installed(
+            runner=runner,
+            which=lambda name: "x" if name in ("winget", "scoop") else None,
+            platform="win32",
+        )
+        ecosystems = {item["ecosystem"] for item in result["records"]}
+        self.assertIn("winget", ecosystems)
+        self.assertIn("scoop", ecosystems)
+        winget_argv = next(argv for argv in seen if argv[:2] == ["winget", "export"])
+        self.assertIn("-o", winget_argv)
+        self.assertIn("--include-versions", winget_argv)
+        self.assertIn(["scoop", "export"], seen)
+
+    def test_windows_discovery_reports_missing_and_failed_managers(self) -> None:
+        missing = discover_installed(runner=lambda argv, **kwargs: "", which=lambda name: None, platform="win32")
+        self.assertTrue(any("winget" in item for item in missing["unsupported"]))
+        self.assertTrue(any("scoop" in item for item in missing["unsupported"]))
+
+        def failing_runner(argv: list[str], **kwargs: object) -> str:
+            if argv[:2] == ["winget", "export"]:
+                raise DiscoveryCommandError(argv, "winget unavailable", 1)
+            if argv[:2] == ["scoop", "export"]:
+                return json.dumps(SCOOP_EXPORT)
+            return ""
+
+        result = discover_installed(
+            runner=failing_runner,
+            which=lambda name: "x" if name in ("winget", "scoop") else None,
+            platform="win32",
+        )
+        self.assertTrue(any(item["ecosystem"] == "scoop" for item in result["records"]))
+        self.assertTrue(any(item["source"] == "winget" for item in result["failures"]))
 
     def test_repository_scan_finds_git_root_without_remote(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

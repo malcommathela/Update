@@ -1,9 +1,12 @@
+import base64
 import json
 import unittest
 
 from update.releases import (
     OfflineError,
     RateLimitedError,
+    ReleaseSourceError,
+    UnsupportedSourceError,
     crates_package,
     escape_go_module,
     fetch_component_releases,
@@ -12,6 +15,8 @@ from update.releases import (
     npm_package,
     osv_advisories,
     pypi_package,
+    scoop_bucket_app,
+    winget_package,
 )
 
 
@@ -139,6 +144,77 @@ class ReleaseTests(unittest.TestCase):
             component, transport=transport_for({"https://api.github.com": (200, payload)}), sleep=lambda _: None
         )
         self.assertEqual(records[0]["source_kind"], "github-release")
+
+    def test_winget_pkgs_contents_versions(self) -> None:
+        seen_urls: list[str] = []
+
+        def transport(url: str, headers: dict, data: bytes | None) -> tuple[int, dict, bytes]:
+            seen_urls.append(url)
+            payload = [
+                {"name": ".validation", "type": "dir"},
+                {"name": "1.0.0", "type": "dir"},
+                {"name": "1.1.0", "type": "dir"},
+                {"name": "README.md", "type": "file"},
+            ]
+            return 200, {}, json.dumps(payload).encode("utf-8")
+
+        records = winget_package("Example.App", "winget:example-app", transport=transport, sleep=lambda _: None)
+        self.assertEqual([item["version_original"] for item in records], ["1.0.0", "1.1.0"])
+        self.assertEqual(records[0]["source_kind"], "winget-pkgs")
+        self.assertEqual(records[0]["source_id"], "Example.App")
+        self.assertTrue(seen_urls[0].endswith("/manifests/e/Example/App"))
+        with self.assertRaises(ReleaseSourceError):
+            winget_package("Example.App", "winget:example-app", transport=transport_for({}), sleep=lambda _: None)
+        with self.assertRaises(UnsupportedSourceError):
+            winget_package("App", "winget:app", transport=transport, sleep=lambda _: None)
+
+    def test_scoop_bucket_manifest_latest_version(self) -> None:
+        seen_urls: list[str] = []
+
+        def transport(url: str, headers: dict, data: bytes | None) -> tuple[int, dict, bytes]:
+            seen_urls.append(url)
+            manifest = json.dumps({"version": "2.45.0"}).encode("utf-8")
+            payload = {"encoding": "base64", "content": base64.b64encode(manifest).decode("ascii")}
+            return 200, {}, json.dumps(payload).encode("utf-8")
+
+        records = scoop_bucket_app(
+            "https://github.com/ScoopInstaller/Main.git", "git", "scoop:git", transport=transport, sleep=lambda _: None
+        )
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["version_original"], "2.45.0")
+        self.assertEqual(records[0]["source_kind"], "scoop-bucket")
+        self.assertEqual(records[0]["source_id"], "scoopinstaller/main")
+        self.assertTrue(seen_urls[0].endswith("/contents/bucket/git.json"))
+        with self.assertRaises(UnsupportedSourceError):
+            scoop_bucket_app(
+                "https://gitlab.com/example/bucket.git", "git", "scoop:git", transport=transport, sleep=lambda _: None
+            )
+
+        def malformed_transport(url: str, headers: dict, data: bytes | None) -> tuple[int, dict, bytes]:
+            payload = {"encoding": "base64", "content": base64.b64encode(b"{oops").decode("ascii")}
+            return 200, {}, json.dumps(payload).encode("utf-8")
+
+        with self.assertRaises(ReleaseSourceError):
+            scoop_bucket_app(
+                "https://github.com/ScoopInstaller/Main.git",
+                "git",
+                "scoop:git",
+                transport=malformed_transport,
+                sleep=lambda _: None,
+            )
+
+        winget_component = {
+            "id": "winget:example-app",
+            "ecosystem": "winget",
+            "name": "Example.App",
+            "source": {"kind": "winget-pkgs", "id": "Example.App"},
+        }
+
+        def dirs_transport(url: str, headers: dict, data: bytes | None) -> tuple[int, dict, bytes]:
+            return 200, {}, json.dumps([{"name": "1.1.0", "type": "dir"}]).encode("utf-8")
+
+        dispatched = fetch_component_releases(winget_component, transport=dirs_transport, sleep=lambda _: None)
+        self.assertEqual(dispatched[0]["source_kind"], "winget-pkgs")
 
     def test_osv_advisories_only_from_authoritative_response(self) -> None:
         def osv_transport(url: str, headers: dict, data: bytes | None) -> tuple[int, dict, bytes]:

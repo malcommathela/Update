@@ -1,3 +1,4 @@
+import base64
 import json
 import tempfile
 import unittest
@@ -181,6 +182,43 @@ class EndToEndTests(unittest.TestCase):
                 self.assertGreaterEqual(len(calls), 2)
                 self.assertIn("npm:demo2", store.load_inventory())
 
+    def test_winget_and_scoop_candidates_evaluated_from_authoritative_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = Store(Path(temp) / "ws")
+            store.ensure_init()
+            winget = rec.make_inventory(
+                ecosystem="winget",
+                name="Example.App",
+                observed_version="1.0.0",
+                source={"kind": "winget-pkgs", "id": "Example.App"},
+                evidence={"method": "winget-export"},
+            )
+            scoop = rec.make_inventory(
+                ecosystem="scoop",
+                name="git",
+                observed_version="2.44.0",
+                source={"kind": "scoop-bucket", "id": "https://github.com/ScoopInstaller/Main.git"},
+                evidence={"method": "scoop-export", "bucket": "main"},
+            )
+            store.upsert_inventory([winget, scoop])
+
+            def transport(url: str, headers: dict, data: bytes | None) -> tuple[int, dict, bytes]:
+                if "winget-pkgs/contents" in url:
+                    payload = [{"name": "1.0.0", "type": "dir"}, {"name": "1.1.0", "type": "dir"}]
+                    return 200, {}, json.dumps(payload).encode("utf-8")
+                if "/contents/bucket/git.json" in url:
+                    manifest = json.dumps({"version": "2.45.0"}).encode("utf-8")
+                    payload = {"encoding": "base64", "content": base64.b64encode(manifest).decode("ascii")}
+                    return 200, {}, json.dumps(payload).encode("utf-8")
+                return 404, {}, b"{}"
+
+            summary = run_check_pipeline(store, transport=transport)
+            by_id = {item["component_id"]: item for item in summary["findings"]}
+            self.assertEqual(by_id[str(winget["id"])]["status"], "recommended")
+            self.assertEqual(by_id[str(winget["id"])]["candidate_version"], "1.1.0")
+            self.assertEqual(by_id[str(scoop["id"])]["status"], "recommended")
+            self.assertEqual(by_id[str(scoop["id"])]["candidate_version"], "2.45.0")
+
     def test_session_start_blocks_stored_pinned_dependency_and_update_refuses(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             workspace = str(Path(temp) / "ws")
@@ -257,25 +295,41 @@ class EndToEndTests(unittest.TestCase):
                 0,
             )
             self.assertEqual(main(["--workspace", workspace, "report"]), 0)
-            self.assertEqual(
-                main(
-                    [
-                        "--workspace",
-                        workspace,
-                        "session-start",
-                        "--harness",
-                        "gemini",
-                        "--format",
-                        "gemini",
-                        "--offline",
-                    ]
-                ),
-                0,
-            )
-            self.assertEqual(
-                main(["--workspace", workspace, "observe", "--harness", "claude", "--tool", "Bash", "--payload", "{}"]),
-                0,
-            )
+            with mock.patch(
+                "update.discovery.discover_installed",
+                return_value={"records": [], "unsupported": [], "failures": []},
+            ):
+                self.assertEqual(
+                    main(
+                        [
+                            "--workspace",
+                            workspace,
+                            "session-start",
+                            "--harness",
+                            "gemini",
+                            "--format",
+                            "gemini",
+                            "--offline",
+                        ]
+                    ),
+                    0,
+                )
+                self.assertEqual(
+                    main(
+                        [
+                            "--workspace",
+                            workspace,
+                            "observe",
+                            "--harness",
+                            "claude",
+                            "--tool",
+                            "Bash",
+                            "--payload",
+                            "{}",
+                        ]
+                    ),
+                    0,
+                )
 
 
 if __name__ == "__main__":
