@@ -107,6 +107,25 @@ def _f(value: Any) -> str:
     return str(value) if value else "unknown"
 
 
+TERMINAL_OUTCOMES = {"succeeded", "failed", "partial", "denied", "rolled_back", "skipped", "planned"}
+
+
+def interrupted_starts(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    open_starts: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for event in events:
+        key = (
+            str(event.get("component_id", "")),
+            str(event.get("action", "")),
+            str(event.get("target_version") or ""),
+        )
+        outcome = str(event.get("outcome", ""))
+        if outcome == "started":
+            open_starts.setdefault(key, []).append(event)
+        elif outcome in TERMINAL_OUTCOMES and open_starts.get(key):
+            open_starts[key].pop(0)
+    return [event for pending in open_starts.values() for event in pending]
+
+
 def build_report(store: Store) -> dict[str, Any]:
     inventory = store.load_inventory()
     releases = store.load_releases()
@@ -142,6 +161,7 @@ def build_report(store: Store) -> dict[str, Any]:
         "approved": [event for event in maintenance if event.get("outcome") in ("approved", "started")],
         "attempted": [event for event in maintenance if event.get("action") == "update"],
         "verified": [event for event in maintenance if event.get("outcome") == "succeeded"],
+        "interrupted": interrupted_starts(maintenance),
         "maintenance_tail": maintenance[-50:],
         "latest_outcomes": latest_outcomes,
     }
@@ -182,6 +202,15 @@ def render_report(report: dict[str, Any], fmt: str = "text") -> str:
         if not report.get("advisories"):
             lines.append("- none")
         lines.append("")
+        lines.append("## Interrupted updates")
+        for event in report.get("interrupted", []):
+            lines.append(
+                f"- {event.get('occurred_at')} {event.get('component_id')} {event.get('action')} "
+                "started with no terminal outcome; reconcile with the package manager"
+            )
+        if not report.get("interrupted"):
+            lines.append("- none")
+        lines.append("")
         lines.append("## Maintenance history (latest)")
         for event in report.get("maintenance_tail", [])[-10:]:
             lines.append(
@@ -219,6 +248,14 @@ def render_report(report: dict[str, Any], fmt: str = "text") -> str:
         lines.append("  none")
     lines.append("Verified updates:")
     lines.append(f"  {len(report.get('verified', []))} succeeded in maintenance history")
+    lines.append("Interrupted updates:")
+    for event in report.get("interrupted", []):
+        lines.append(
+            f"  {event.get('occurred_at')} {event.get('component_id')} {event.get('action')} "
+            "started with no terminal outcome; reconcile with the package manager"
+        )
+    if not report.get("interrupted"):
+        lines.append("  none")
     lines.append("Maintenance (latest):")
     for event in report.get("maintenance_tail", [])[-10:]:
         lines.append(

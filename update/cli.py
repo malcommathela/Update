@@ -14,7 +14,14 @@ from update import records as rec
 from update.deps import analyze_project
 from update.evaluate import evaluate_all
 from update.execute import Executor, build_apply_command
-from update.notify import acknowledge_findings, build_report, notify_lines, persist_findings, render_report
+from update.notify import (
+    acknowledge_findings,
+    build_report,
+    interrupted_starts,
+    notify_lines,
+    persist_findings,
+    render_report,
+)
 from update.releases import (
     OfflineError,
     RateLimitedError,
@@ -137,6 +144,7 @@ def run_check_pipeline(
     discovered: list[dict[str, Any]] | None = None,
     project_paths: list[Path] | None = None,
     store_dependencies: bool = True,
+    discovery_failures: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     kwargs: dict[str, Any] = {"offline": offline}
     if transport is not None:
@@ -243,12 +251,13 @@ def run_check_pipeline(
     event = rec.make_maintenance(
         component_id="workspace",
         action="check",
-        outcome="succeeded" if not failures else "partial",
-        reason=f"maintenance check evaluated {len(findings)} components; {len(recommended)} recommended, {len(blocked)} blocked, {len(failures)} source failures",
+        outcome="succeeded" if not failures and not discovery_failures else "partial",
+        reason=f"maintenance check evaluated {len(findings)} components; {len(recommended)} recommended, {len(blocked)} blocked, {len(failures)} source failures, {len(discovery_failures or [])} discovery failures",
         tests=[],
         verification={
             "findings": persist_outcome,
             "failures": failures,
+            "discovery_failures": discovery_failures or [],
             "offline": offline,
             "projects_analyzed": len(analyses),
         },
@@ -259,6 +268,7 @@ def run_check_pipeline(
         "releases_added": releases_added,
         "releases_duplicates": releases_duplicates,
         "failures": failures,
+        "discovery_failures": discovery_failures or [],
         "recommended": recommended,
         "blocked": blocked,
         "findings": findings,
@@ -274,12 +284,19 @@ def _save_window_outcome(store: Store, snapshot: dict[str, Any]) -> None:
             state["last_check"] = snapshot["last_check"]
 
 
-def _auto_discover() -> list[dict[str, Any]] | None:
+def _auto_discover() -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]]]:
     try:
-        records = list(discovery.discover_installed()["records"])
-    except Exception:
-        return None
-    return records or None
+        result = discovery.discover_installed()
+    except Exception as exc:
+        return None, [{"source": "discovery", "error": str(exc)[:300]}]
+    records = list(result.get("records") or [])
+    failures = list(result.get("failures") or [])
+    return (records or None), failures
+
+
+def _auto_check(store: Store, *, offline: bool = False) -> dict[str, Any]:
+    discovered, failures = _auto_discover()
+    return run_check_pipeline(store, offline=offline, discovered=discovered, discovery_failures=failures)
 
 
 def _session_start(store: Store, harness_name: str, *, offline: bool = False) -> dict[str, Any]:
@@ -294,7 +311,7 @@ def _session_start(store: Store, harness_name: str, *, offline: bool = False) ->
         if store.load_state().get("last_check") is None:
             with session_lock(store.root, harness_name):
                 if store.load_state().get("last_check") is None:
-                    summary = run_check_pipeline(store, offline=offline, discovered=_auto_discover())
+                    summary = _auto_check(store, offline=offline)
                     check_summary = {"ran": True, "windows": ["initial"], "summary": summary}
         else:
             result = run_due_check(
@@ -304,7 +321,7 @@ def _session_start(store: Store, harness_name: str, *, offline: bool = False) ->
                 config=config,
                 load_state=store.load_state,
                 save_outcome=lambda snapshot: _save_window_outcome(store, snapshot),
-                check=lambda: run_check_pipeline(store, offline=offline, discovered=_auto_discover()),
+                check=lambda: _auto_check(store, offline=offline),
             )
             if result.get("ran"):
                 check_summary = result
@@ -376,6 +393,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         "inventory_components": len(store.load_inventory()),
         "stored_releases": len(store.load_releases()),
         "maintenance_events": len(store.load_maintenance()),
+        "interrupted_updates": len(interrupted_starts(store.load_maintenance())),
         "config": config,
         "due_windows": [item.identity for item in due],
         "harnesses": harness_status,
@@ -390,6 +408,10 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             f"Inventory: {data['inventory_components']} components; releases: {data['stored_releases']}; maintenance events: {data['maintenance_events']}"
         )
         print(f"Due windows now: {', '.join(data['due_windows']) or 'none'}")
+        print(
+            f"Interrupted update starts with no terminal outcome: {data['interrupted_updates']} "
+            "(reconcile with the package manager before retrying)"
+        )
         for name, status in harness_status.items():
             print(f"Harness {name}: binary={status['binary'] or 'absent'} capability={status['capability_status']}")
     return 0
@@ -507,14 +529,20 @@ def _cmd_deps(args: argparse.Namespace) -> int:
 def _cmd_check(args: argparse.Namespace) -> int:
     store = get_store(args.workspace)
     discovered: list[dict[str, Any]] | None = None
+    discovery_failures: list[dict[str, Any]] = []
     if args.scan:
-        discovered = list(discovery.discover_installed()["records"])
+        scan_result = discovery.discover_installed()
+        discovered = list(scan_result["records"])
+        discovery_failures.extend(scan_result.get("failures") or [])
         if args.root and not args.no_repos:
-            discovered += list(discovery.discover_repositories([Path(item) for item in args.root])["records"])
+            repo_result = discovery.discover_repositories([Path(item) for item in args.root])
+            discovered += list(repo_result["records"])
+            discovery_failures.extend(repo_result.get("failures") or [])
     summary = run_check_pipeline(
         store,
         offline=args.offline,
         discovered=discovered,
+        discovery_failures=discovery_failures or None,
         project_paths=[Path(item) for item in args.project] if args.project else None,
     )
     print(
@@ -523,7 +551,9 @@ def _cmd_check(args: argparse.Namespace) -> int:
     )
     for failure in summary["failures"]:
         print(f"Failure [{failure['kind']}] {failure['component_id']}: {failure['error']}")
-    return 2 if summary["failures"] else 0
+    for failure in summary.get("discovery_failures", []):
+        print(f"Discovery failure [{failure.get('source')}]: {failure.get('error')}")
+    return 2 if summary["failures"] or summary.get("discovery_failures") else 0
 
 
 def _cmd_plan(args: argparse.Namespace) -> int:

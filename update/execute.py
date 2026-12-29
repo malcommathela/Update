@@ -445,6 +445,33 @@ class Executor:
                 self.store.append_maintenance([event])
                 return {"status": "partial", "reason": "tests failed", "maintenance_id": event["id"]}
 
+        latest = self.store.load_inventory().get(component_id)
+        if (
+            latest is None
+            or latest.get("observed_version") != current
+            or latest.get("source") != component.get("source")
+        ):
+            event = rec.make_maintenance(
+                outcome="partial",
+                reason="inventory changed during apply; newer observation preserved and not overwritten",
+                tests=test_results,
+                affected_files=affected,
+                verification={
+                    "observed_version": observed,
+                    "expected_version": bare_target,
+                    "inventory_version": latest.get("observed_version") if latest else None,
+                },
+                rollback={"previous_version": current, "branch": branch},
+                **base_event,
+            )
+            self.store.append_maintenance([event])
+            return {
+                "status": "partial",
+                "reason": "inventory changed during apply",
+                "observed_version": observed,
+                "maintenance_id": event["id"],
+            }
+
         updated = dict(component)
         updated["observed_version"] = bare_target
         updated["confidence"] = "verified"
