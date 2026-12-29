@@ -17,10 +17,10 @@ Every harness and every human runs the same commands, so behavior cannot drift b
 ## Shape
 
 - Commands: init, doctor, scan, register, import-inventory, releases, deps, check, plan, update, report, acknowledge, backup, session-start, observe, config, harness.
-- `run_check_pipeline`: optional discovery upserts, optional project analyses, per-component release fetch with failure capture, OSV advisories, evaluate with fresh-analysis constraints merged over stored dependency-evidence constraints (pins, declared ranges, direct/transitive), persist findings, append check maintenance event.
+- `run_check_pipeline`: optional discovery upserts (with discovery failures recorded on the check event), optional project analyses, per-component release fetch with failure capture, OSV advisories, evaluate with fresh-analysis constraints merged over stored dependency-evidence constraints (pins, declared ranges, direct/transitive), persist findings, append check maintenance event.
 - Exit codes: 0 ok, 1 update failed/denied or deps errors, 2 usage/source/partial failures (session hooks never fail the harness session).
 
-Citations: `update/cli.py:132` run_check_pipeline, `update/cli.py:285` _session_start, `update/cli.py:698` build_parser, `update/cli.py:828` main
+Citations: `update/cli.py:139` run_check_pipeline, `update/cli.py:302` _session_start, `update/cli.py:728` build_parser, `update/cli.py:858` main
 
 ## Connected to
 
