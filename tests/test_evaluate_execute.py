@@ -412,6 +412,20 @@ class ExecuteTests(unittest.TestCase):
         self.assertEqual(scoop_result["status"], "partial")
         self.assertEqual(self.store.load_inventory()[str(scoop["id"])]["observed_version"], "2.44.0")
 
+    def test_apply_does_not_overwrite_newer_observation(self) -> None:
+        def verifier(component: dict, target: str, project: object) -> str:
+            newer = dict(component)
+            newer["observed_version"] = "9.9.9"
+            self.store.upsert_inventory([newer])
+            return target
+
+        executor = Executor(self.store, runner=self.fake_runner([]), verifier=verifier)
+        result = executor.apply("npm:demo", "1.2.4", approval={"explicit": True}, dry_run=False)
+        self.assertEqual(result["status"], "partial")
+        self.assertIn("inventory changed", result["reason"])
+        self.assertEqual(self.store.load_inventory()["npm:demo"]["observed_version"], "9.9.9")
+        self.assertEqual(self.store.load_maintenance()[-1]["outcome"], "partial")
+
     def test_evaluate_all_groups(self) -> None:
         other = rec.make_inventory(ecosystem="npm", name="other", observed_version="1.0.0")
         self.store.upsert_inventory([other])

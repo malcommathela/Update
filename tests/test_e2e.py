@@ -219,6 +219,67 @@ class EndToEndTests(unittest.TestCase):
             self.assertEqual(by_id[str(scoop["id"])]["status"], "recommended")
             self.assertEqual(by_id[str(scoop["id"])]["candidate_version"], "2.45.0")
 
+    def test_session_start_records_discovery_failures_in_check_event(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            workspace = str(Path(temp) / "ws")
+            self.assertEqual(main(["--workspace", workspace, "init"]), 0)
+            demo = rec.make_inventory(
+                ecosystem="npm",
+                name="demo",
+                observed_version="1.2.3",
+                confidence="verified",
+                evidence={"method": "npm-list"},
+            )
+            with mock.patch(
+                "update.discovery.discover_installed",
+                return_value={
+                    "records": [demo],
+                    "unsupported": [],
+                    "failures": [{"source": "winget", "error": "winget export produced malformed JSON"}],
+                },
+            ):
+                self.assertEqual(
+                    main(["--workspace", workspace, "session-start", "--harness", "opencode", "--offline"]),
+                    0,
+                )
+            store = Store(Path(workspace))
+            check_events = [event for event in store.load_maintenance() if event.get("action") == "check"]
+            self.assertEqual(len(check_events), 1)
+            self.assertEqual(check_events[0]["outcome"], "partial")
+            self.assertEqual(
+                check_events[0]["verification"]["discovery_failures"],
+                [{"source": "winget", "error": "winget export produced malformed JSON"}],
+            )
+
+    def test_report_flags_interrupted_start_until_terminal_event(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            store = Store(Path(temp) / "ws")
+            store.ensure_init()
+            store.upsert_inventory([rec.make_inventory(ecosystem="npm", name="demo", observed_version="1.2.3")])
+            started = rec.make_maintenance(
+                component_id="npm:demo",
+                action="update",
+                outcome="started",
+                old_version="1.2.3",
+                target_version="1.2.4",
+            )
+            store.append_maintenance([started])
+            report = build_report(store)
+            self.assertEqual([event["id"] for event in report["interrupted"]], [started["id"]])
+            self.assertIn("no terminal outcome", render_report(report, "text"))
+            store.append_maintenance(
+                [
+                    rec.make_maintenance(
+                        component_id="npm:demo",
+                        action="update",
+                        outcome="succeeded",
+                        old_version="1.2.3",
+                        target_version="1.2.4",
+                    )
+                ]
+            )
+            self.assertEqual(build_report(store)["interrupted"], [])
+
     def test_session_start_blocks_stored_pinned_dependency_and_update_refuses(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             workspace = str(Path(temp) / "ws")
